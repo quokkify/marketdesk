@@ -1,0 +1,1 @@
+{"id":"48dcc11209d2f8fdb298fc6948724801.d41d8cd98f00b204e9800998ecf8427e","fullName":"hermes-marketdesk:src/backend/domain/conversations/__tests__/draftValidation.test.ts#validateDraft rejectsSoftHyphenatedLink","name":"rejectsSoftHyphenatedLink","status":"passed","testResultsByEnv":{"default":"b7277c1924b93b42c7da4e0870d0f3d8"}}
