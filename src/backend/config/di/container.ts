@@ -623,6 +623,7 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
     olxTaxonomyResolver,
     idGenerator
   );
+  const listingResponseRunRepo = new ListingResponseRunRepository(pool);
   const productAssistanceGraph = new ProductAssistanceGraph(
     productAIDraftService,
     productRepo,
@@ -630,11 +631,11 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
     marketplaceRepo,
     priceResearchRepo,
     aiProvider,
+    { events: eventRepo, responseRuns: listingResponseRunRepo },
     undefined,
     { logger: overrides.logger }
   );
   const saleVerdictRepo = new SaleVerdictRepository(pool);
-  const listingResponseRunRepo = new ListingResponseRunRepository(pool);
   const listingSeoProposals = new ListingSeoProposals({
     events: eventRepo,
     ai: aiProvider,

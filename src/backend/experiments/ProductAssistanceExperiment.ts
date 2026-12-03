@@ -195,6 +195,10 @@ export async function runAssistanceExperiment(): Promise<ExperimentCaseResult[]>
           return output as ListingSeoOutput;
         },
       },
+      {
+        events: { findDismissedByProduct: async () => [] },
+        responseRuns: { findLatestCompleted: async () => null },
+      },
       (transition) => transitions.push(transition)
     );
     const input = {

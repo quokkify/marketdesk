@@ -19,6 +19,9 @@ function setup(options: {
   stored?: object | null;
   researchError?: Error;
   analyzeListingSeo?: IAIProvider['analyzeListingSeo'];
+  run?: object | null;
+  dismissed?: object[];
+  logger?: { warn: jest.Mock };
 } = {}) {
   const generateDraft = jest.fn(async () => Ok(draft));
   const product = {
@@ -50,9 +53,27 @@ function setup(options: {
     { findByIdForWorkspace: findMarketplace } as unknown as IMarketplaceRepository,
     { findByProduct: findResearch } as unknown as IPriceResearchRepository,
     { analyzeListingSeo } as unknown as IAIProvider,
+    {
+      events: { findDismissedByProduct: jest.fn(async () => options.dismissed ?? []) },
+      responseRuns: { findLatestCompleted: jest.fn(async () => options.run ?? null) },
+    },
+    undefined,
+    { logger: options.logger },
   );
   return { graph, generateDraft, findResearch, analyzeListingSeo };
 }
+
+const searchRun = {
+  id: 'r1', productId: 'p1', listingId: 'l1', graphVersion: '1', status: 'completed', stage: null, signal: null,
+  probes: [{ status: 'ok', query: 'camera lens', position: 12, total: 80, checked: 80, cards: [], firstPageSize: 40 }],
+  findings: [], fingerprint: 'f', errorCode: null,
+  createdAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+};
+
+const seoAnswer = (field: 'title' | 'description', proposedValue: string) => async () => ({
+  recommendations: [{ field, proposedValue, rationale: 'Because.' }],
+  disclaimer: 'Review before applying.',
+});
 
 describe('ProductAssistanceGraph', () => {
   it('routes pre-creation drafting through the injected Hermes provider service', async () => {
@@ -112,6 +133,63 @@ describe('ProductAssistanceGraph', () => {
     const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
     expect(result.aiIssues).toEqual(['copy']);
     expect(result.price).toMatchObject({ proposed: 95 });
+  });
+
+  describe('revive copy evidence and rules', () => {
+    it('sends search measurements and rejected values to the agent', async () => {
+      const s = setup({
+        run: searchRun,
+        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Old rejected title' } }],
+      });
+      await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      const input = s.analyzeListingSeo.mock.calls[0][0] as any;
+      expect(input.search.queries[0]).toMatchObject({ query: 'camera lens', position: 12 });
+      expect(input.limits.titleMaxLength).toBe(70);
+      expect(input.rejected.title).toEqual(['Old rejected title']);
+      expect(input.listing.marketplace).toBe('olx');
+    });
+
+    it('does not offer a description with a seller note', async () => {
+      const logger = { warn: jest.fn() };
+      const s = setup({ logger, analyzeListingSeo: seoAnswer('description', 'Camera with lens. Please confirm the battery before publishing.') });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.description).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+      expect(logger.warn).toHaveBeenCalledWith(
+        { listingId: 'l1', field: 'description', reasons: expect.arrayContaining(['seller_note']) },
+        expect.any(String),
+      );
+    });
+
+    it('does not offer a title equal to a dismissed one', async () => {
+      const s = setup({
+        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Camera Pro Kit' } }],
+        analyzeListingSeo: seoAnswer('title', 'camera pro kit'),
+      });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.title).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('still drops a title over 70 characters without an aiIssue', async () => {
+      const s = setup({ analyzeListingSeo: seoAnswer('title', 'C'.repeat(71)) });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.title).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('leaves out a blank proposed value', async () => {
+      const s = setup({ analyzeListingSeo: seoAnswer('description', '   ') });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.description).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('does not name copy as an issue when the evidence reads fail', async () => {
+      const s = setup();
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.aiIssues).toEqual([]);
+    });
   });
 
   it('refuses a listing that is not expired before calling Hermes', async () => {

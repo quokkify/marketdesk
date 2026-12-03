@@ -4,17 +4,23 @@ import type {
   ProductAIDraft, ProductAIDraftRequest, RevivalAiStep, RevivalProposal,
 } from '../../../shared/types';
 import { OFFLINE_AI_NOTICE, type IAIProvider } from '../../domain/ports/IAIProvider';
-import { listingSeoOutputSchema, type ListingSeoOutput } from '../../domain/agents/MarketDeskAgentCatalog';
+import { listingSeoInputSchema, listingSeoOutputSchema, type ListingSeoOutput } from '../../domain/agents/MarketDeskAgentCatalog';
 import type { Product } from '../../domain/entities/Product';
 import type { Listing } from '../../domain/entities/Listing';
 import type { Marketplace } from '../../domain/entities/Marketplace';
 import type { IProductRepository } from '../../domain/repositories/interfaces/IProductRepository';
 import type { IListingRepository } from '../../domain/repositories/interfaces/IListingRepository';
 import type { IMarketplaceRepository } from '../../domain/repositories/interfaces/IMarketplaceRepository';
+import type { IEventRepository } from '../../domain/repositories/interfaces/IEventRepository';
+import type { IListingResponseRunRepository } from '../../domain/repositories/interfaces/IListingResponseRunRepository';
 import type { IPriceResearchRepository } from '../../domain/repositories/interfaces/IPriceResearchRepository';
 import { InvalidStateError, NotFoundError } from '../../domain/shared/DomainError';
-import { fitsOlxTitle, missingFacts, OLX_TITLE_MAX_LENGTH, priceGuard, REVIVAL_REFUSAL_MESSAGE } from '../../domain/services/revivalRules';
+import { missingFacts, priceGuard, REVIVAL_REFUSAL_MESSAGE } from '../../domain/services/revivalRules';
 import type { ProductAIDraftService, ProductDraftLogger } from './ProductAIDraftService';
+import { checkProposedCopy } from '../../domain/services/listingCopyRules';
+import type { ListingResponseRun } from '../../../shared/types';
+import { buildListingSeoInput, type RejectedCopy } from './verdict/listingSeoInput';
+import { loadSeoEvidence } from './verdict/ListingSeoProposals';
 import { withAiUsageScope } from '../ai/aiUsageScope';
 
 export const PRODUCT_ASSISTANCE_GRAPH_VERSION = 'product-assistance@1';
@@ -65,6 +71,10 @@ export class ProductAssistanceGraph {
     private readonly marketplaces: Pick<IMarketplaceRepository, 'findByIdForWorkspace'>,
     private readonly research: Pick<IPriceResearchRepository, 'findByProduct'>,
     private readonly ai: Pick<IAIProvider, 'analyzeListingSeo'>,
+    private readonly seoEvidence: {
+      events: Pick<IEventRepository, 'findDismissedByProduct'>;
+      responseRuns: Pick<IListingResponseRunRepository, 'findLatestCompleted'>;
+    },
     observe?: (transition: AssistanceTransition) => void,
     // logger: the container's, for the Hermes steps a revival proposal survives without.
     private readonly options: { logger?: ProductDraftLogger } = {},
@@ -122,9 +132,12 @@ export class ProductAssistanceGraph {
             return null;
           }
         };
+        const { run, rejected } = await loadSeoEvidence(
+          { ...this.seoEvidence, logger: this.options.logger }, workspaceId, product.id, listing.id,
+        );
         const { value: seo, usage } = await withAiUsageScope(
           { workspaceId, feature: 'revive', productId: product.id },
-          () => attempt('copy', () => this.listingSeo(product, { listing, marketplace })),
+          () => attempt('copy', () => this.listingSeo(product, { listing, marketplace }, run, rejected)),
         );
         // The price is the stored research estimate; no research run is requested for a proposal.
         const price = await attempt('price', () => this.storedPrice(product));
@@ -132,15 +145,22 @@ export class ProductAssistanceGraph {
         // Offline heuristics are no proposal to bring an advert back with: only Hermes output is offered.
         const hermesSeo = seo && !seo.disclaimer.includes(OFFLINE_AI_NOTICE) ? seo : null;
         const hermesPrice = price && !price.reasoning.includes(OFFLINE_AI_NOTICE) ? price : null;
+        // A field the copy rules reject is dropped without an aiIssue: Hermes answered, the text is just unusable.
         const proposeCopy = (field: 'title' | 'description', current: string) => {
           const recommendation = hermesSeo?.recommendations.find((r) => r.field === field);
-          return recommendation
-            ? { current, proposed: recommendation.proposedValue, rationale: recommendation.rationale }
-            : undefined;
+          if (!recommendation) return undefined;
+          const reasons: string[] = recommendation.proposedValue.trim() === ''
+            ? ['empty']
+            : checkProposedCopy({
+              field, value: recommendation.proposedValue, current, rejected: rejected[field],
+            });
+          if (reasons.length > 0) {
+            this.options.logger?.warn({ listingId: listing.id, field, reasons }, 'Revival copy suggestion dropped');
+            return undefined;
+          }
+          return { current, proposed: recommendation.proposedValue, rationale: recommendation.rationale };
         };
-        // An over-long title is dropped without an aiIssue: Hermes answered, the title is just unusable.
-        const proposedTitle = proposeCopy('title', product.name);
-        const title = proposedTitle && fitsOlxTitle(proposedTitle.proposed) ? proposedTitle : undefined;
+        const title = proposeCopy('title', product.name);
         const description = proposeCopy('description', product.description);
         const costPrice = product.costPrice?.amount ?? null;
         const result: RevivalProposal = {
@@ -174,23 +194,19 @@ export class ProductAssistanceGraph {
 
   private async listingSeo(
     product: Product,
-    published: { listing: Listing; marketplace: Marketplace } | null,
+    published: { listing: Listing; marketplace: Marketplace },
+    run: ListingResponseRun | null,
+    rejected: RejectedCopy,
   ): Promise<ListingSeoOutput> {
-    return listingSeoOutputSchema.parse(await this.ai.analyzeListingSeo({
-      product: {
-        id: product.id, name: product.name, description: product.description,
-        category: product.category, condition: product.condition,
-        tags: [...product.tags], imageCount: product.imageCount,
-      },
-      listing: published ? {
-        id: published.listing.id, title: product.name, description: product.description,
-        marketplace: published.marketplace.key,
-      } : null,
-      marketplaceCategoryPath: null,
-      limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
-      search: null,
-      rejected: { title: [], description: [] },
-    }, 'balanced'));
+    const input = listingSeoInputSchema.parse(buildListingSeoInput({
+      product,
+      listing: published.listing,
+      marketplaceKey: published.marketplace.key,
+      run,
+      rejected,
+      now: new Date(),
+    }));
+    return listingSeoOutputSchema.parse(await this.ai.analyzeListingSeo(input, 'balanced'));
   }
 
   private async storedPrice(product: Product): Promise<StoredPrice | null> {
