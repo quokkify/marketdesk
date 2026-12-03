@@ -135,6 +135,7 @@ describeDb('EventRepository pending price events by product (PostgreSQL integrat
       event('24', WS, P4, 'suggested_better_title'),
       event('25', WS, P4, 'suggested_lower_price', 'dismissed', new Date('2026-11-04T10:00:00.000Z')),
       event('26', WS, P1, 'suggested_better_title', 'dismissed', new Date('2026-11-05T10:00:00.000Z')),
+      event('27', OTHER_WS, P4, 'suggested_better_title', 'dismissed', new Date('2026-11-06T10:00:00.000Z')),
     ]);
 
     const found = await repo.findDismissedByProduct(WS, P4, ['suggested_better_title', 'update_description'], 2);

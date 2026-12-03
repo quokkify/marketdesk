@@ -1,5 +1,6 @@
 // The info check of the sale verdict. codeChecks: with a listing, the Recheck checks
-// (ProductRecheckService, reused); without one, condition, title length and description. seo (only
+// (ProductRecheckService, reused); without one, condition, title length and description; in both
+// cases also a seller note found in the current description. seo (only
 // when the workspace enables listing SEO and the run is not code-only): the listing SEO proposals,
 // whose failure marks the check needs_human and keeps the code-check reasons. result: the check.
 // State holds only app-authored check items and event ids, never seller or Hermes text.

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   getMarketDeskAgent,
   listingSeoProfile,
@@ -68,9 +67,7 @@ describe('MarketDeskAgentCatalog', () => {
     });
 
     it('matches the 1.0.0 serialisation of product and listing', () => {
-      const expected = createHash('sha256')
-        .update(JSON.stringify({ product: input.product, listing: input.listing }))
-        .digest('hex');
+      const expected = 'c52f479006f62522f02d1cfb50bc14d510aa5b28b0efb1c816cbd06fabbc4dd4';
       expect(seoSourceFingerprint(input)).toBe(expected);
       expect(seoSourceFingerprint({ product: input.product, listing: input.listing })).toBe(expected);
     });

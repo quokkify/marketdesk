@@ -13,6 +13,8 @@ const MAX_QUERIES = 3;
 const MAX_MISSING_WORDS = 12;
 const MAX_REJECTED_TITLES = 5;
 const MAX_REJECTED_DESCRIPTIONS = 3;
+const MAX_CATEGORY_SEGMENTS = 10;
+const CATEGORY_SEGMENT_LENGTH = 200;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export interface RejectedCopy {
@@ -25,6 +27,8 @@ type Search = NonNullable<ListingSeoInput['search']>;
 export function buildListingSeoInput(params: {
   product: Product;
   listing: Listing | null;
+  // ListingSeoProposals passes the marketplace id (a UUID), the revive route the marketplace key.
+  // This predates 1.1.0 and the stored source fingerprints depend on it, so it stays as it is.
   marketplaceKey: string | null;
   run: ListingResponseRun | null;
   rejected: RejectedCopy;
@@ -49,7 +53,7 @@ export function buildListingSeoInput(params: {
           marketplace: marketplaceKey,
         }
       : null,
-    marketplaceCategoryPath: listing?.marketplaceCategory?.path ?? null,
+    marketplaceCategoryPath: categoryPath(listing?.marketplaceCategory?.path ?? null),
     limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
     search: listing ? buildSearch(run, product.name, now) : null,
     rejected: {
@@ -57,6 +61,15 @@ export function buildListingSeoInput(params: {
       description: promptValues(rejected.description, MAX_REJECTED_DESCRIPTIONS, REJECTED_DESCRIPTION_PROMPT_LENGTH),
     },
   };
+}
+
+function categoryPath(path: string[] | null): string[] | null {
+  if (!path) return null;
+  const segments = path
+    .filter((segment) => segment.trim() !== '')
+    .map((segment) => segment.slice(0, CATEGORY_SEGMENT_LENGTH))
+    .slice(0, MAX_CATEGORY_SEGMENTS);
+  return segments.length > 0 ? segments : null;
 }
 
 function promptValues(values: string[], max: number, length: number): string[] {

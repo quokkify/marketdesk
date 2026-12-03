@@ -6,6 +6,7 @@ import type { IMarketplaceRepository } from '../../../domain/repositories/interf
 import type { IPriceResearchRepository } from '../../../domain/repositories/interfaces/IPriceResearchRepository';
 import { ProductAssistanceGraph } from '../ProductAssistanceGraph';
 import type { ProductAIDraftService } from '../ProductAIDraftService';
+import type { ListingSeoInput } from '../../../domain/agents/MarketDeskAgentCatalog';
 
 const draft = { mode: 'title' as const, fields: { name: 'Camera' }, confidence: 0.7,
   uncertainFields: [], missingInfoQuestions: [], notes: [] };
@@ -150,8 +151,8 @@ describe('ProductAssistanceGraph', () => {
         dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Old rejected title' } }],
       });
       await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
-      const input = s.analyzeListingSeo.mock.calls[0][0] as any;
-      expect(input.search.queries[0]).toMatchObject({ query: 'camera lens', position: 12 });
+      const input = s.analyzeListingSeo.mock.calls[0][0] as ListingSeoInput;
+      expect(input.search?.queries[0]).toMatchObject({ query: 'camera lens', position: 12 });
       expect(input.limits.titleMaxLength).toBe(70);
       expect(input.rejected.title).toEqual(['Old rejected title']);
       expect(input.listing.marketplace).toBe('olx');
@@ -195,12 +196,11 @@ describe('ProductAssistanceGraph', () => {
 
     it('does not name copy as an issue when the evidence reads fail', async () => {
       const logger = { warn: jest.fn() };
-      const s = setup({ failEvidenceReads: true, run: searchRun,
-        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Old' } }], logger });
+      const s = setup({ failEvidenceReads: true, logger });
       const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
       expect(result.aiIssues).toEqual([]);
       expect(result.description).toMatchObject({ proposed: 'Camera with lens and bag.' });
-      const input = s.analyzeListingSeo.mock.calls[0][0] as any;
+      const input = s.analyzeListingSeo.mock.calls[0][0] as ListingSeoInput;
       expect(input.search).toBeNull();
       expect(input.rejected).toEqual({ title: [], description: [] });
     });

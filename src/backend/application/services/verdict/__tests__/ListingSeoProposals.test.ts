@@ -165,7 +165,7 @@ describe('ListingSeoProposals', () => {
     expect(warn.mock.calls[0][0]).toEqual({ productId: 'p1', field: 'description', reasons: ['repeats_rejected'] });
   });
 
-  it('drops the same over-long title on consecutive runs, checking copy before the duplicate lookup', async () => {
+  it('drops the same over-long title on consecutive runs', async () => {
     const tooLong = 'x'.repeat(OLX_TITLE_MAX_LENGTH + 1);
     const { events, service } = setup([[title(tooLong)], [title(tooLong)]]);
     expect(await service.propose(workspace, product, listing)).toEqual([]);
@@ -214,7 +214,7 @@ describe('ListingSeoProposals', () => {
     const input = (analyzeListingSeo.mock.calls[0] as unknown[])[0] as { search: unknown };
     expect(input.search).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith({ productId: 'p1', part: 'response_run' }, 'Listing SEO evidence read failed');
+    expect(warn).toHaveBeenCalledWith({ productId: 'p1', part: 'response_run', errorName: 'Error' }, 'Listing SEO evidence read failed');
     expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET-RUN-TEXT');
   });
 
@@ -224,7 +224,7 @@ describe('ListingSeoProposals', () => {
     await service.propose(workspace, product, listing);
     const input = (analyzeListingSeo.mock.calls[0] as unknown[])[0] as { rejected: unknown };
     expect(input.rejected).toEqual({ title: [], description: [] });
-    expect(warn).toHaveBeenCalledWith({ productId: 'p1', part: 'dismissed' }, 'Listing SEO evidence read failed');
+    expect(warn).toHaveBeenCalledWith({ productId: 'p1', part: 'dismissed', errorName: 'Error' }, 'Listing SEO evidence read failed');
   });
 
   it('evidence does not change the source fingerprint', async () => {
@@ -261,5 +261,43 @@ describe('loadSeoEvidence', () => {
     const result = await loadSeoEvidence({ events, responseRuns: { findLatestCompleted } }, WS, 'p1', null);
     expect(result).toEqual({ run: null, rejected: { title: [], description: [] } });
     expect(findLatestCompleted).not.toHaveBeenCalled();
+  });
+
+  it('keeps dismissed descriptions when there are more dismissed titles than the limit', async () => {
+    const { events, findLatestCompleted } = setup([]);
+    await dismiss(events, 'desc-old', 'update_description', 'old rejected description');
+    for (let i = 0; i < 25; i += 1) {
+      const event = unwrap(
+        HermesEvent.create({
+          id: `title-${i}`,
+          workspaceId: WS,
+          productId: 'p1',
+          type: 'suggested_better_title',
+          severity: 'info',
+          title: 'x',
+          proposedChange: { kind: 'title', field: 'title', from: TITLE, to: `rejected title ${i}` },
+        }),
+      );
+      unwrap(event.dismiss(new Date(Date.UTC(2026, 11, 2, 0, i))));
+      await events.save(event);
+    }
+    const result = await loadSeoEvidence({ events, responseRuns: { findLatestCompleted } }, WS, 'p1', null);
+    expect(result.rejected.title).toHaveLength(20);
+    expect(result.rejected.description).toEqual(['old rejected description']);
+  });
+
+  it('keeps the dismissed titles when the description read fails', async () => {
+    const { events, findLatestCompleted, warn } = setup([]);
+    await dismiss(events, 't1', 'suggested_better_title', 'rejected title');
+    const original = events.findDismissedByProduct.bind(events);
+    jest.spyOn(events, 'findDismissedByProduct').mockImplementation(async (workspaceId, productId, types, limit) => {
+      if (types.includes('update_description')) throw new TypeError('db down: SECRET-TEXT');
+      return original(workspaceId, productId, types, limit);
+    });
+    const result = await loadSeoEvidence({ events, responseRuns: { findLatestCompleted }, logger: { warn } }, WS, 'p1', null);
+    expect(result.rejected).toEqual({ title: ['rejected title'], description: [] });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith({ productId: 'p1', part: 'dismissed', errorName: 'TypeError' }, 'Listing SEO evidence read failed');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET-TEXT');
   });
 });

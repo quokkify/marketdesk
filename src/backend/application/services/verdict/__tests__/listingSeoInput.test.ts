@@ -2,7 +2,7 @@ import type { Listing } from '../../../../domain/entities/Listing';
 import type { Product } from '../../../../domain/entities/Product';
 import { listingSeoInputSchema, type ListingSeoInput } from '../../../../domain/agents/MarketDeskAgentCatalog';
 import type { ListingResponseRun } from '../../../../../shared/types';
-import { buildListingSeoInput, searchEvidenceLine, type RejectedCopy } from '../listingSeoInput';
+import { SEARCH_MAX_AGE_MS, buildListingSeoInput, searchEvidenceLine, type RejectedCopy } from '../listingSeoInput';
 
 const NOW = new Date('2026-12-03T12:00:00Z');
 const TITLE = 'Apple AirPods 4 MXP63ZM/A, etui USB-C, bez ANC';
@@ -131,6 +131,52 @@ describe('buildListingSeoInput', () => {
     const dirty = { ...run, probes: run.probes.map((p) => ({ ...p, query: 'bad <query>' })) };
     expect(build({ run: dirty }).search).toBeNull();
   });
+
+  it('keeps the first 10 segments of an 11-segment category path', () => {
+    const path = Array.from({ length: 11 }, (_, i) => `Kategoria ${i + 1}`);
+    const input = build({ listing: { ...listing, marketplaceCategory: { path } } as unknown as Listing });
+    expect(input.marketplaceCategoryPath).toEqual(path.slice(0, 10));
+  });
+
+  it('cuts a 300-character category segment to 200 and drops blank segments', () => {
+    const path = ['Elektronika', '', '   ', 's'.repeat(300)];
+    const input = build({ listing: { ...listing, marketplaceCategory: { path } } as unknown as Listing });
+    expect(input.marketplaceCategoryPath).toEqual(['Elektronika', 's'.repeat(200)]);
+  });
+
+  it('sends no category path when every segment is blank', () => {
+    const input = build({ listing: { ...listing, marketplaceCategory: { path: ['', ' '] } } as unknown as Listing });
+    expect(input.marketplaceCategoryPath).toBeNull();
+  });
+
+  it('keeps only the first 3 usable queries', () => {
+    const four = { ...run, probes: [...run.probes, probe('airpods 4 etui', 3, 10, 50)] };
+    expect(build({ run: four }).search.queries.map((q) => q.query)).toEqual([
+      'apple airpods 4',
+      'airpods 4 usb c',
+      'airpods 4 bez anc',
+    ]);
+  });
+
+  it('keeps the 12 missing words that three four-word queries can produce', () => {
+    const wordy = {
+      ...run,
+      probes: [
+        probe('alfa bravo charlie delta', 3, 10, 50),
+        probe('echo foxtrot golf hotel', 3, 10, 50),
+        probe('india juliet kilo mike', 3, 10, 50),
+      ],
+    };
+    expect(build({ run: wordy, title: 'Lampa' }).search.missingWords).toEqual([
+      'alfa', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo', 'mike',
+    ]);
+  });
+
+  it('keeps a run exactly 30 days old and drops one a millisecond older', () => {
+    const thirtyDays = NOW.getTime() - SEARCH_MAX_AGE_MS;
+    expect(build({ run: { ...run, completedAt: new Date(thirtyDays).toISOString() } }).search).not.toBeNull();
+    expect(build({ run: { ...run, completedAt: new Date(thirtyDays - 1).toISOString() } }).search).toBeNull();
+  });
 });
 
 describe('searchEvidenceLine', () => {
@@ -143,6 +189,13 @@ describe('searchEvidenceLine', () => {
       'Search check of 23 Nov: not found among 199 results for "apple airpods 4".',
     );
     expect(searchEvidenceLine(null, 'title')).toBeNull();
+  });
+
+  it('renders an unknown total as "of many"', () => {
+    const found = { ...search, queries: [{ query: 'airpods 4 usb c', position: 44, checked: 76, total: null }] };
+    expect(searchEvidenceLine(found, 'description')).toBe(
+      'Search check of 23 Nov: position 44 of many for "airpods 4 usb c".',
+    );
   });
 
   it('uses the deepest position when every query was found', () => {

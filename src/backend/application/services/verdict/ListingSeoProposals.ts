@@ -23,7 +23,10 @@ import type { AIProviderSource, HermesEventType, ListingResponseRun } from '../.
 import { buildListingSeoInput, searchEvidenceLine, type RejectedCopy } from './listingSeoInput';
 
 const DISMISSED_LIMIT = 20;
-const DISMISSED_TYPES: readonly HermesEventType[] = ['suggested_better_title', 'update_description'];
+const DISMISSED_FIELDS: ReadonlyArray<{ type: HermesEventType; field: keyof RejectedCopy }> = [
+  { type: 'suggested_better_title', field: 'title' },
+  { type: 'update_description', field: 'description' },
+];
 
 type SeoLogger = { warn(context: Record<string, unknown>, message: string): void };
 
@@ -35,6 +38,8 @@ export interface ListingSeoProposalsDeps {
   now?: () => Date;
   logger?: SeoLogger;
 }
+
+const errorName = (error: unknown): string => (error instanceof Error ? error.name : 'unknown');
 
 /** Latest finished search check and the seller's dismissed copy; a failed read degrades to "no evidence". */
 export async function loadSeoEvidence(
@@ -51,22 +56,22 @@ export async function loadSeoEvidence(
   if (listingId) {
     try {
       run = await deps.responseRuns.findLatestCompleted(workspaceId, listingId);
-    } catch {
-      deps.logger?.warn({ productId, part: 'response_run' }, 'Listing SEO evidence read failed');
+    } catch (error) {
+      deps.logger?.warn({ productId, part: 'response_run', errorName: errorName(error) }, 'Listing SEO evidence read failed');
     }
   }
   const rejected: RejectedCopy = { title: [], description: [] };
-  try {
-    const dismissed = await deps.events.findDismissedByProduct(workspaceId, productId, DISMISSED_TYPES, DISMISSED_LIMIT);
-    for (const event of dismissed) {
-      const change = event.proposedChange;
-      const to = change && 'to' in change ? change.to : null;
-      if (typeof to !== 'string') continue;
-      if (event.type === 'suggested_better_title') rejected.title.push(to);
-      else rejected.description.push(to);
+  for (const { type, field } of DISMISSED_FIELDS) {
+    try {
+      const dismissed = await deps.events.findDismissedByProduct(workspaceId, productId, [type], DISMISSED_LIMIT);
+      for (const event of dismissed) {
+        const change = event.proposedChange;
+        const to = change && 'to' in change ? change.to : null;
+        if (typeof to === 'string') rejected[field].push(to);
+      }
+    } catch (error) {
+      deps.logger?.warn({ productId, part: 'dismissed', errorName: errorName(error) }, 'Listing SEO evidence read failed');
     }
-  } catch {
-    deps.logger?.warn({ productId, part: 'dismissed' }, 'Listing SEO evidence read failed');
   }
   return { run, rejected };
 }
