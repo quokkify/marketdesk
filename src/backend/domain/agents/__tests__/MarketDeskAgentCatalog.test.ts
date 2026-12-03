@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   getMarketDeskAgent,
   listingSeoProfile,
@@ -5,6 +6,7 @@ import {
   listingSeoOutputSchema,
   normalizeRecommendation,
   recommendationFingerprint,
+  rawSeoSourceFingerprint,
   seoSourceFingerprint,
 } from '../MarketDeskAgentCatalog';
 
@@ -50,6 +52,32 @@ describe('MarketDeskAgentCatalog', () => {
     expect(listingSeoInputSchema.safeParse(input).success).toBe(true);
     expect(listingSeoInputSchema.safeParse({ ...input, search: null }).success).toBe(true);
     expect(listingSeoInputSchema.safeParse({ ...input, views: 17 }).success).toBe(false);
+  });
+
+  describe('source fingerprint', () => {
+    it('ignores search, rejected and category path', () => {
+      const base = seoSourceFingerprint(input);
+      expect(seoSourceFingerprint({ ...input, search: null })).toBe(base);
+      expect(seoSourceFingerprint({ ...input, rejected: { title: [], description: ['Other'] } })).toBe(base);
+      expect(seoSourceFingerprint({ ...input, marketplaceCategoryPath: null })).toBe(base);
+    });
+
+    it('changes when the product changes', () => {
+      expect(seoSourceFingerprint({ ...input, product: { ...input.product, name: 'Red chair' } }))
+        .not.toBe(seoSourceFingerprint(input));
+    });
+
+    it('matches the 1.0.0 serialisation of product and listing', () => {
+      const expected = createHash('sha256')
+        .update(JSON.stringify({ product: input.product, listing: input.listing }))
+        .digest('hex');
+      expect(seoSourceFingerprint(input)).toBe(expected);
+      expect(seoSourceFingerprint({ product: input.product, listing: input.listing })).toBe(expected);
+    });
+
+    it('is the same for the raw and the parsed input', () => {
+      expect(rawSeoSourceFingerprint(input)).toBe(seoSourceFingerprint(input));
+    });
   });
 
   it('strictly allowlists input and output fields', () => {

@@ -39,6 +39,8 @@ export const listingSeoInputSchema = z.object({
   }).strict(),
 }).strict();
 
+export const listingSeoSubjectSchema = listingSeoInputSchema.pick({ product: true, listing: true });
+
 export const listingSeoOutputSchema = z.object({
   recommendations: z.array(z.object({
     field: z.enum(['title', 'description']),
@@ -49,6 +51,7 @@ export const listingSeoOutputSchema = z.object({
 }).strict();
 
 export type ListingSeoInput = z.infer<typeof listingSeoInputSchema>;
+export type ListingSeoSubject = z.infer<typeof listingSeoSubjectSchema>;
 export type ListingSeoOutput = z.infer<typeof listingSeoOutputSchema>;
 
 export interface MarketDeskAgentProfile<I, O> {
@@ -90,13 +93,16 @@ export function getMarketDeskAgent(id: string): typeof listingSeoProfile {
   return listingSeoProfile;
 }
 
-export function seoSourceFingerprint(input: ListingSeoInput): string {
-  const clean = listingSeoInputSchema.parse(input);
-  return createHash('sha256').update(JSON.stringify(clean)).digest('hex');
+export function seoSourceFingerprint(input: ListingSeoSubject): string {
+  const { product, listing } = listingSeoSubjectSchema.parse({ product: input.product, listing: input.listing });
+  return createHash('sha256').update(JSON.stringify({ product, listing })).digest('hex');
 }
 
 export function rawSeoSourceFingerprint(input: unknown): string {
-  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  const subject = typeof input === 'object' && input !== null && !Array.isArray(input)
+    ? { product: (input as Record<string, unknown>).product, listing: (input as Record<string, unknown>).listing }
+    : input;
+  return createHash('sha256').update(JSON.stringify(subject)).digest('hex');
 }
 
 export function normalizeRecommendation(value: string): string {
