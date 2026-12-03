@@ -8,10 +8,18 @@ import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import type { ProductRecheckItem, VerdictCheck } from '../../../../shared/types';
 import type { Product } from '../../../domain/entities/Product';
 import { infoCheckFromRecheck } from '../../../domain/services/saleVerdictRules';
+import { hasSellerNote } from '../../../domain/services/listingCopyRules';
 import { fitsOlxTitle, missingFacts, OLX_TITLE_MAX_LENGTH } from '../../../domain/services/revivalRules';
 import type { ProductRecheckService } from '../ProductRecheckService';
 import type { ListingSeoProposals } from './ListingSeoProposals';
 import type { CheckContext, CheckGraph } from './SaleVerdictGraph';
+
+const SELLER_NOTE_ITEM: ProductRecheckItem = {
+  key: 'description',
+  status: 'fix',
+  message: 'The description contains a note meant for the seller',
+  editField: 'description',
+};
 
 const SEO_FAILED = { code: 'check_failed', message: 'Listing suggestions could not be prepared, please review the listing manually' };
 
@@ -58,14 +66,17 @@ export function buildInfoCheck(deps: InfoCheckDeps): CheckGraph {
   return async (ctx: CheckContext) => {
     const graph = new StateGraph(InfoState)
       .addNode('codeChecks', async () => {
-        if (!ctx.listing) return { items: unlistedItems(ctx.product) };
-        const result = await deps.recheck.recheck({
-          productId: ctx.product.id,
-          listingId: ctx.listing.id,
-          workspaceId: ctx.workspace.id,
-          skipActivityLog: true,
-        });
-        return { items: result.items };
+        const items = ctx.listing
+          ? (
+              await deps.recheck.recheck({
+                productId: ctx.product.id,
+                listingId: ctx.listing.id,
+                workspaceId: ctx.workspace.id,
+                skipActivityLog: true,
+              })
+            ).items
+          : unlistedItems(ctx.product);
+        return { items: hasSellerNote(ctx.product.description) ? [...items, { ...SELLER_NOTE_ITEM }] : items };
       })
       .addNode('seo', async () => {
         try {
