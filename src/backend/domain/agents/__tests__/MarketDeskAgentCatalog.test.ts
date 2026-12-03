@@ -1,5 +1,6 @@
 import {
   getMarketDeskAgent,
+  listingSeoProfile,
   listingSeoInputSchema,
   listingSeoOutputSchema,
   normalizeRecommendation,
@@ -13,15 +14,42 @@ const input = {
     condition: 'used', tags: ['blue'], imageCount: 3,
   },
   listing: { id: 'listing-1', title: 'Blue chair', description: 'Solid wood chair', marketplace: 'olx' },
+  marketplaceCategoryPath: ['Dom i Ogrod', 'Meble'] as string[] | null,
+  limits: { titleMaxLength: 70 },
+  search: {
+    checkedAt: '2026-12-03T10:00:00.000Z',
+    queries: [{ query: 'blue chair', position: 12, checked: 50, total: 340 }],
+    missingWords: ['wooden'],
+  } as { checkedAt: string; queries: { query: string; position: number | null; checked: number; total: number | null }[]; missingWords: string[] } | null,
+  rejected: { title: ['Chair'], description: [] as string[] },
 };
 
 describe('MarketDeskAgentCatalog', () => {
   it('exposes a stable, tool-free listing-seo profile and rejects unknown agents', () => {
     const profile = getMarketDeskAgent('listing-seo');
     expect(profile.id).toBe('listing-seo');
-    expect(profile.version).toBe('1.0.0');
+    expect(profile.version).toBe('1.1.0');
     expect(profile.capabilities).toEqual({ web: false, network: false, terminal: false, filesystem: false, tools: [] });
     expect(() => getMarketDeskAgent('host-skill')).toThrow('Unknown MarketDesk agent');
+  });
+
+  it('is version 1.1.0 and says so in the instruction', () => {
+    expect(listingSeoProfile.version).toBe('1.1.0');
+    expect(listingSeoProfile.instruction('balanced')).toContain('listing-seo v1.1.0');
+  });
+
+  it('instruction carries the OLX copy rules', () => {
+    const text = listingSeoProfile.instruction('balanced');
+    expect(text).toContain('limits.titleMaxLength');
+    expect(text).toContain('search.missingWords');
+    expect(text).toContain('never addresses the seller');
+    expect(text).toContain('rejected');
+  });
+
+  it('accepts the new input parts and rejects unknown ones', () => {
+    expect(listingSeoInputSchema.safeParse(input).success).toBe(true);
+    expect(listingSeoInputSchema.safeParse({ ...input, search: null }).success).toBe(true);
+    expect(listingSeoInputSchema.safeParse({ ...input, views: 17 }).success).toBe(false);
   });
 
   it('strictly allowlists input and output fields', () => {

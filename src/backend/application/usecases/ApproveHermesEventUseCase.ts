@@ -40,6 +40,7 @@ import {
   seoSourceFingerprint,
   type AgentRecommendationRecord,
 } from '../../domain/agents/MarketDeskAgentCatalog';
+import { OLX_TITLE_MAX_LENGTH } from '../../domain/services/revivalRules';
 
 interface ApplyChangeOutcome {
   marketplaceUpdates: MarketplaceUpdateOperation[];
@@ -454,6 +455,10 @@ export class ApproveHermesEventUseCase {
             marketplace: listing.marketplaceId,
           }
         : null,
+      marketplaceCategoryPath: null,
+      limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
+      search: null,
+      rejected: { title: [], description: [] },
     });
   }
 

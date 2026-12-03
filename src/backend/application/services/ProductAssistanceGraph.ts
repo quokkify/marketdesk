@@ -13,7 +13,7 @@ import type { IListingRepository } from '../../domain/repositories/interfaces/IL
 import type { IMarketplaceRepository } from '../../domain/repositories/interfaces/IMarketplaceRepository';
 import type { IPriceResearchRepository } from '../../domain/repositories/interfaces/IPriceResearchRepository';
 import { InvalidStateError, NotFoundError } from '../../domain/shared/DomainError';
-import { fitsOlxTitle, missingFacts, priceGuard, REVIVAL_REFUSAL_MESSAGE } from '../../domain/services/revivalRules';
+import { fitsOlxTitle, missingFacts, OLX_TITLE_MAX_LENGTH, priceGuard, REVIVAL_REFUSAL_MESSAGE } from '../../domain/services/revivalRules';
 import type { ProductAIDraftService, ProductDraftLogger } from './ProductAIDraftService';
 import { withAiUsageScope } from '../ai/aiUsageScope';
 
@@ -186,6 +186,10 @@ export class ProductAssistanceGraph {
         id: published.listing.id, title: product.name, description: product.description,
         marketplace: published.marketplace.key,
       } : null,
+      marketplaceCategoryPath: null,
+      limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
+      search: null,
+      rejected: { title: [], description: [] },
     }, 'balanced'));
   }
 

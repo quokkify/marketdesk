@@ -74,6 +74,10 @@ function listingSeoSourceFor(product: Product, listing: Listing | null = null): 
           marketplace: listing.marketplaceId,
         }
       : null,
+    marketplaceCategoryPath: null,
+    limits: { titleMaxLength: 70 },
+    search: null,
+    rejected: { title: [], description: [] },
   });
 }
 

@@ -41,6 +41,10 @@ const seoInput: ListingSeoInput = {
     imageCount: 0,
   },
   listing: null,
+  marketplaceCategoryPath: null,
+  limits: { titleMaxLength: 70 },
+  search: null,
+  rejected: { title: [], description: [] },
 };
 
 const hermes = new StubAIProvider(undefined, 'Title from Hermes');

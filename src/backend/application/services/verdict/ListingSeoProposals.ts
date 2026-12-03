@@ -17,6 +17,7 @@ import {
   withOfflineNotice,
   type IdFactory,
 } from '../../../domain/services/proposalSupport';
+import { OLX_TITLE_MAX_LENGTH } from '../../../domain/services/revivalRules';
 import type { AIProviderSource, HermesEventType } from '../../../../shared/types';
 
 export interface ListingSeoProposalsDeps {
@@ -48,6 +49,10 @@ export class ListingSeoProposals {
             marketplace: primary.marketplaceId,
           }
         : null,
+      marketplaceCategoryPath: null,
+      limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
+      search: null,
+      rejected: { title: [], description: [] },
     };
     let source = rawSeoSourceFingerprint(rawInput);
     let input: ReturnType<typeof listingSeoInputSchema.parse>;
