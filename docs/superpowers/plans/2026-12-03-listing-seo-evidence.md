@@ -420,6 +420,6 @@ it('draft route is unchanged', …)                                     // exist
 
 ## Deviations from the spec, for the owner
 
-- **No stand test.** The spec lists a stand test against the Hermes mock. `test-automation` and `docker/mock-server` have no coverage of SEO suggestions today, so there is no pattern to extend; this plan covers the behaviour in Jest and leaves a stand scenario for the first journey that touches suggestions.
+- **Stand tests were added after the plan ran.** This plan first left them out on the wrong claim that `test-automation` had no pattern to extend. It does (`HermesMockSteps`, `SaleVerdictTest`, `RevivalTest`). The scenarios now live in `ListingSeoTest` and `ListingSeoHermesTest` (package `test.api`).
 - **No changelog entry.** The backend changelog is generated from Conventional Commit PR titles by the release tooling.
 - **Acceptance on production** (the spec's "How we know it worked") is done by the owner after deploy by pressing Analyze on the three listings; the plan does not deploy.

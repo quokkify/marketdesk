@@ -203,8 +203,12 @@ agent is called without that part and the failure is logged. An agent failure be
   dropped, each recorded as `suppressed`; new evidence changes the fingerprint.
 - Info check: a current description with a seller note gives a `fix` item.
 - Revive route: description with a seller note is not offered.
-- Stand test against the Hermes mock in the project's current pattern; `ProductAssistanceExperiment`
-  updated for the new input.
+- Stand tests against the Hermes mock in `test-automation` (`ListingSeoTest`, `ListingSeoHermesTest`):
+  seller note in a live description, dropped over-long title and noted description, the search
+  evidence chain, a dismissed value not coming back, the approval guard, and the revive route. The
+  SEO call reaches the mock only while the main Hermes profile answers its health probe, so the
+  Hermes scenarios are sequential and the class switches the profile online once and offline once.
+  `ProductAssistanceExperiment` updated for the new input.
 
 ## How we know it worked
 
