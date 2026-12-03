@@ -78,11 +78,18 @@ and returns reason codes:
 | `unchanged` | normalised text equals the current value |
 | `repeats_rejected` | normalised text equals a dismissed suggestion for this product and field |
 
-`normalizeRecommendation` (already in `MarketDeskAgentCatalog`) is the normaliser. The phrase list
-is a constant with a test per phrase. It catches the leaks seen so far, not every possible one;
-the instruction (section 3) is the first line of defence and this list is the second.
+`normalizeRecommendation` (already in `MarketDeskAgentCatalog`) is the normaliser. The phrases are
+constants with a test per phrase. They catch the leaks seen so far, not every possible one; the
+instruction (section 3) is the first line of defence and the phrases are the second.
 
-Used in three places:
+There are two phrase lists (decided after the whole-branch review, 2026-12-03). The strict list
+holds phrases that cannot be ordinary advert copy ("before publishing", "worth confirming", "the
+seller should", "according to the description" and their Polish forms) and applies everywhere.
+The proposal-only list holds phrases that also occur in honest adverts ("proszę potwierdzić",
+"według opisu", "wymaga potwierdzenia", "please confirm", "requires confirmation") and is applied
+only to a new AI proposal, never to copy that is already live.
+
+Used in four places:
 
 - `ListingSeoProposals.propose`: a recommendation with any reason is not turned into an event. It
   is recorded with the existing outcome `suppressed` and logged with its reason code (no text).
@@ -90,8 +97,13 @@ Used in three places:
   adds the same check for the description.
 - Info check, `codeChecks` node: the **current** description is checked for `seller_note`. A match
   adds an item `{ key: 'description', status: 'fix', editField: 'description' }` with the fixed
-  message "The description contains a note meant for the seller". This is how the two live adverts
-  get reported.
+  message "The description contains a note meant for the seller". Only the strict list is used, so
+  the projector advert is reported and the AirPods sentence ("Według opisu są w bardzo dobrym
+  stanie") is not: a false "fix" on a live advert costs more than a missed hedge.
+- `ApproveHermesEventUseCase`: approving a title or description suggestion is refused, before
+  anything is changed, when the title is over the OLX limit or the text matches the strict list.
+  This covers suggestions created before these rules existed. "Unchanged" and "repeats a rejected
+  value" never block an approval.
 
 ### 2. Agent input, `listing-seo@1.1.0`
 
@@ -198,7 +210,8 @@ agent is called without that part and the failure is logged. An agent failure be
 
 After deploy, on the three production listings, pressing Analyze gives:
 
-- the projector's info check reports the seller note in its description;
+- the projector's info check reports the seller note in its description (the AirPods advert is
+  not reported, see section 1);
 - no suggestion longer than 70 characters and none repeating the four dismissed AirPods
   descriptions;
 - each suggestion's detail carries the search line from the 23 November run (with missing words
