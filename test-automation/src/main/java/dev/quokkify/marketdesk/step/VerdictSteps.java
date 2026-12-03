@@ -109,7 +109,12 @@ public class VerdictSteps extends ApiSteps<VerdictVerification> {
 
   @Step("Turn the listing SEO agent on")
   public void enableListingSeo(AccountPojo account) {
-    service.enableListingSeo(account.token()).statusCode(HttpStatus.SC_OK);
+    service.setListingSeo(account.token(), true).statusCode(HttpStatus.SC_OK);
+  }
+
+  @Step("Turn the listing SEO agent off")
+  public void disableListingSeo(AccountPojo account) {
+    service.setListingSeo(account.token(), false).statusCode(HttpStatus.SC_OK);
   }
 
   @Step("Get products as an authenticated user")

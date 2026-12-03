@@ -48,6 +48,11 @@ public record ProductRequestPojo(String name, String description, Double costPri
         minAcceptablePrice, missingAccessories);
   }
 
+  public ProductRequestPojo withDescription(String newDescription) {
+    return new ProductRequestPojo(name, newDescription, costPrice, sellingPrice, condition, category, images,
+        minAcceptablePrice, missingAccessories);
+  }
+
   public ProductRequestPojo withoutCostPrice() {
     return new ProductRequestPojo(name, description, null, sellingPrice, condition, category, images,
         minAcceptablePrice, missingAccessories);

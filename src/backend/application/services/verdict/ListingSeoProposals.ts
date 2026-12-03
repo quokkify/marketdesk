@@ -17,12 +17,63 @@ import {
   withOfflineNotice,
   type IdFactory,
 } from '../../../domain/services/proposalSupport';
-import type { AIProviderSource, HermesEventType } from '../../../../shared/types';
+import { checkProposedCopy } from '../../../domain/services/listingCopyRules';
+import type { IListingResponseRunRepository } from '../../../domain/repositories/interfaces/IListingResponseRunRepository';
+import type { AIProviderSource, HermesEventType, ListingResponseRun } from '../../../../shared/types';
+import { buildListingSeoInput, searchEvidenceLine, type RejectedCopy } from './listingSeoInput';
+
+const DISMISSED_LIMIT = 20;
+const DISMISSED_FIELDS: ReadonlyArray<{ type: HermesEventType; field: keyof RejectedCopy }> = [
+  { type: 'suggested_better_title', field: 'title' },
+  { type: 'update_description', field: 'description' },
+];
+
+type SeoLogger = { warn(context: Record<string, unknown>, message: string): void };
 
 export interface ListingSeoProposalsDeps {
   events: IEventRepository;
   ai: Pick<IAIProvider, 'analyzeListingSeo'>;
   idFactory: IdFactory;
+  responseRuns: Pick<IListingResponseRunRepository, 'findLatestCompleted'>;
+  now?: () => Date;
+  logger?: SeoLogger;
+}
+
+const errorName = (error: unknown): string => (error instanceof Error ? error.name : 'unknown');
+
+/** Latest finished search check and the seller's dismissed copy; a failed read degrades to "no evidence". */
+export async function loadSeoEvidence(
+  deps: {
+    events: Pick<IEventRepository, 'findDismissedByProduct'>;
+    responseRuns: Pick<IListingResponseRunRepository, 'findLatestCompleted'>;
+    logger?: SeoLogger;
+  },
+  workspaceId: string,
+  productId: string,
+  listingId: string | null,
+): Promise<{ run: ListingResponseRun | null; rejected: RejectedCopy }> {
+  let run: ListingResponseRun | null = null;
+  if (listingId) {
+    try {
+      run = await deps.responseRuns.findLatestCompleted(workspaceId, listingId);
+    } catch (error) {
+      deps.logger?.warn({ productId, part: 'response_run', errorName: errorName(error) }, 'Listing SEO evidence read failed');
+    }
+  }
+  const rejected: RejectedCopy = { title: [], description: [] };
+  for (const { type, field } of DISMISSED_FIELDS) {
+    try {
+      const dismissed = await deps.events.findDismissedByProduct(workspaceId, productId, [type], DISMISSED_LIMIT);
+      for (const event of dismissed) {
+        const change = event.proposedChange;
+        const to = change && 'to' in change ? change.to : null;
+        if (typeof to === 'string') rejected[field].push(to);
+      }
+    } catch (error) {
+      deps.logger?.warn({ productId, part: 'dismissed', errorName: errorName(error) }, 'Listing SEO evidence read failed');
+    }
+  }
+  return { run, rejected };
 }
 
 /** Listing SEO proposals: always review-only and never auto-applied. */
@@ -30,25 +81,16 @@ export class ListingSeoProposals {
   constructor(private readonly deps: ListingSeoProposalsDeps) {}
 
   async propose(workspace: Workspace, product: Product, primary: Listing | null): Promise<HermesEvent[]> {
-    const rawInput = {
-      product: {
-        id: product.id,
-        name: product.name,
-        description: product.description,
-        category: product.category,
-        condition: product.condition,
-        tags: [...product.tags],
-        imageCount: product.imageCount,
-      },
-      listing: primary
-        ? {
-            id: primary.id,
-            title: product.name,
-            description: product.description,
-            marketplace: primary.marketplaceId,
-          }
-        : null,
-    };
+    const now = this.deps.now?.() ?? new Date();
+    const evidence = await loadSeoEvidence(this.deps, workspace.id, product.id, primary?.id ?? null);
+    const rawInput = buildListingSeoInput({
+      product,
+      listing: primary,
+      marketplaceKey: primary?.marketplaceId ?? null,
+      run: evidence.run,
+      rejected: evidence.rejected,
+      now,
+    });
     let source = rawSeoSourceFingerprint(rawInput);
     let input: ReturnType<typeof listingSeoInputSchema.parse>;
     let output: Awaited<ReturnType<IAIProvider['analyzeListingSeo']>>;
@@ -86,12 +128,37 @@ export class ListingSeoProposals {
     const windowStart = Math.floor(Date.now() / (30 * 24 * 60 * 60 * 1000));
 
     for (const recommendation of output.recommendations) {
+      const copyReasons: string[] =
+        recommendation.proposedValue.trim() === ''
+          ? ['empty']
+          : checkProposedCopy({
+              field: recommendation.field,
+              value: recommendation.proposedValue,
+              current: recommendation.field === 'description' ? product.description : product.name,
+              rejected: evidence.rejected[recommendation.field],
+            });
       const fingerprint = recommendationFingerprint(
         listingSeoProfile.id,
         listingSeoProfile.version,
         source,
         recommendation.proposedValue
       );
+      if (copyReasons.length > 0) {
+        this.deps.logger?.warn(
+          { productId: product.id, field: recommendation.field, reasons: copyReasons },
+          'Listing SEO suggestion dropped',
+        );
+        await this.deps.events.recordAgentRecommendationOutcome(agentRecommendationRecord({
+          id: this.deps.idFactory(),
+          workspace,
+          productId: product.id,
+          eventId: null,
+          source,
+          fingerprint,
+          outcome: 'suppressed',
+        }));
+        continue;
+      }
       const duplicate = await this.deps.events.hasRecentAgentRecommendation(
         workspace.id,
         product.id,
@@ -132,7 +199,8 @@ export class ListingSeoProposals {
           ? 'update_description'
           : 'suggested_better_title';
       // Fingerprints, source and ids stay in the agent recommendation record, not in seller copy.
-      const detail = `${recommendation.rationale} Review-only suggestion from listing-seo@${listingSeoProfile.version} (${workspace.creativityPreset}). This may improve discoverability but does not guarantee a sale.`;
+      const evidenceLine = searchEvidenceLine(input.search, recommendation.field);
+      const detail = `${recommendation.rationale} Review-only suggestion from listing-seo@${listingSeoProfile.version} (${workspace.creativityPreset}). This may improve discoverability but does not guarantee a sale.${evidenceLine ? `\n${evidenceLine}` : ''}`;
       const created = HermesEvent.create({
         id: this.deps.idFactory(),
         workspaceId: workspace.id,

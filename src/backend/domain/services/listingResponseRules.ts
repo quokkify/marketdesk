@@ -9,6 +9,15 @@ import type {
   SaleVerdict,
 } from '../../../shared/types';
 
+export const MIN_QUERY_LENGTH = 2;
+export const MAX_QUERY_LENGTH = 40;
+const SAFE_QUERY = /^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+){0,3}$/u;
+
+export function isSafeQuery(value: string): boolean {
+  const length = value.trim().length;
+  return length >= MIN_QUERY_LENGTH && length <= MAX_QUERY_LENGTH && SAFE_QUERY.test(value);
+}
+
 export const DEEP_POSITION = 20;
 export const CROWDED_TOTAL = 500;
 

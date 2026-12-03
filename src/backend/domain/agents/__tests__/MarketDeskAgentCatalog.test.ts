@@ -1,9 +1,11 @@
 import {
   getMarketDeskAgent,
+  listingSeoProfile,
   listingSeoInputSchema,
   listingSeoOutputSchema,
   normalizeRecommendation,
   recommendationFingerprint,
+  rawSeoSourceFingerprint,
   seoSourceFingerprint,
 } from '../MarketDeskAgentCatalog';
 
@@ -13,15 +15,66 @@ const input = {
     condition: 'used', tags: ['blue'], imageCount: 3,
   },
   listing: { id: 'listing-1', title: 'Blue chair', description: 'Solid wood chair', marketplace: 'olx' },
+  marketplaceCategoryPath: ['Dom i Ogrod', 'Meble'] as string[] | null,
+  limits: { titleMaxLength: 70 },
+  search: {
+    checkedAt: '2026-12-03T10:00:00.000Z',
+    queries: [{ query: 'blue chair', position: 12, checked: 50, total: 340 }],
+    missingWords: ['wooden'],
+  } as { checkedAt: string; queries: { query: string; position: number | null; checked: number; total: number | null }[]; missingWords: string[] } | null,
+  rejected: { title: ['Chair'], description: [] as string[] },
 };
 
 describe('MarketDeskAgentCatalog', () => {
   it('exposes a stable, tool-free listing-seo profile and rejects unknown agents', () => {
     const profile = getMarketDeskAgent('listing-seo');
     expect(profile.id).toBe('listing-seo');
-    expect(profile.version).toBe('1.0.0');
+    expect(profile.version).toBe('1.1.0');
     expect(profile.capabilities).toEqual({ web: false, network: false, terminal: false, filesystem: false, tools: [] });
     expect(() => getMarketDeskAgent('host-skill')).toThrow('Unknown MarketDesk agent');
+  });
+
+  it('is version 1.1.0 and says so in the instruction', () => {
+    expect(listingSeoProfile.version).toBe('1.1.0');
+    expect(listingSeoProfile.instruction('balanced')).toContain('listing-seo v1.1.0');
+  });
+
+  it('instruction carries the OLX copy rules', () => {
+    const text = listingSeoProfile.instruction('balanced');
+    expect(text).toContain('limits.titleMaxLength');
+    expect(text).toContain('search.missingWords');
+    expect(text).toContain('never addresses the seller');
+    expect(text).toContain('rejected');
+  });
+
+  it('accepts the new input parts and rejects unknown ones', () => {
+    expect(listingSeoInputSchema.safeParse(input).success).toBe(true);
+    expect(listingSeoInputSchema.safeParse({ ...input, search: null }).success).toBe(true);
+    expect(listingSeoInputSchema.safeParse({ ...input, views: 17 }).success).toBe(false);
+  });
+
+  describe('source fingerprint', () => {
+    it('ignores search, rejected and category path', () => {
+      const base = seoSourceFingerprint(input);
+      expect(seoSourceFingerprint({ ...input, search: null })).toBe(base);
+      expect(seoSourceFingerprint({ ...input, rejected: { title: [], description: ['Other'] } })).toBe(base);
+      expect(seoSourceFingerprint({ ...input, marketplaceCategoryPath: null })).toBe(base);
+    });
+
+    it('changes when the product changes', () => {
+      expect(seoSourceFingerprint({ ...input, product: { ...input.product, name: 'Red chair' } }))
+        .not.toBe(seoSourceFingerprint(input));
+    });
+
+    it('matches the 1.0.0 serialisation of product and listing', () => {
+      const expected = 'c52f479006f62522f02d1cfb50bc14d510aa5b28b0efb1c816cbd06fabbc4dd4';
+      expect(seoSourceFingerprint(input)).toBe(expected);
+      expect(seoSourceFingerprint({ product: input.product, listing: input.listing })).toBe(expected);
+    });
+
+    it('is the same for the raw and the parsed input', () => {
+      expect(rawSeoSourceFingerprint(input)).toBe(seoSourceFingerprint(input));
+    });
   });
 
   it('strictly allowlists input and output fields', () => {

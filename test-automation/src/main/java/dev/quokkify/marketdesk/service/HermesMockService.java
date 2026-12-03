@@ -16,6 +16,8 @@ public class HermesMockService extends ApiService {
 
   private static final String EXPECTATION = "/mockserver/expectation";
   private static final String VERIFY = "/mockserver/verify";
+  private static final String RETRIEVE_REQUESTS = "/mockserver/retrieve?type=REQUESTS&format=JSON";
+  private static final String CLEAR_EXPECTATION = "/mockserver/clear?type=EXPECTATIONS";
 
   public ValidatableResponse createExpectation(MockServerExpectationPojo expectation) {
     return put(mockServer(), EXPECTATION, JsonConverter.toJsonIgnoreNulls(expectation));
@@ -23,6 +25,16 @@ public class HermesMockService extends ApiService {
 
   public ValidatableResponse verify(MockServerVerificationPojo verification) {
     return put(mockServer(), VERIFY, JsonConverter.toJsonIgnoreNulls(verification));
+  }
+
+  // The requests the mock received that match the request, oldest first.
+  public ValidatableResponse retrieveRequests(MockServerExpectationPojo.HttpRequest request) {
+    return put(mockServer(), RETRIEVE_REQUESTS, JsonConverter.toJsonIgnoreNulls(request));
+  }
+
+  // Removes the expectations that match the request and keeps the recorded requests; nothing to remove is no error.
+  public ValidatableResponse clearExpectations(MockServerExpectationPojo.HttpRequest request) {
+    return put(mockServer(), CLEAR_EXPECTATION, JsonConverter.toJsonIgnoreNulls(request));
   }
 
   private RequestSpecification mockServer() {

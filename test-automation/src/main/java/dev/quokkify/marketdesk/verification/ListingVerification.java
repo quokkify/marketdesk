@@ -178,4 +178,15 @@ public class ListingVerification extends BaseApiVerification<ListingVerification
     MatcherAssert.assertThat(actual, Matchers.closeTo(expected, PRICE_TOLERANCE));
     return self();
   }
+
+  // The title is the control: it shows Hermes answered and its copy reached the proposal.
+  @Step("Revival proposal offers the title {title} from Hermes, no description, and no copy issue")
+  public ListingVerification offersTitleButNoDescription(ValidatableResponse response, String title) {
+    verifyResponseStatusCode(response, HttpStatus.SC_OK);
+    response.body("data.aiUsage.provider", Matchers.equalTo("hermes"));
+    response.body("data.title.proposed", Matchers.equalTo(title));
+    response.body("data.description", Matchers.nullValue());
+    response.body("data.aiIssues", Matchers.not(Matchers.hasItem("copy")));
+    return self();
+  }
 }

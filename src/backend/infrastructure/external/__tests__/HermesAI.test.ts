@@ -136,6 +136,10 @@ describe('HermesAI (IAIProvider)', () => {
         imageCount: 1,
       },
       listing: null,
+      marketplaceCategoryPath: null,
+      limits: { titleMaxLength: 70 },
+      search: null,
+      rejected: { title: [], description: [] },
     };
 
     await ai.analyzeListingSeo(input, 'precise');
@@ -169,6 +173,10 @@ describe('HermesAI (IAIProvider)', () => {
             imageCount: 1,
           },
           listing: null,
+          marketplaceCategoryPath: null,
+          limits: { titleMaxLength: 70 },
+          search: null,
+          rejected: { title: [], description: [] },
         },
         'balanced'
       )

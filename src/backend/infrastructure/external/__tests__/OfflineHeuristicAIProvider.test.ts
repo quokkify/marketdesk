@@ -189,6 +189,10 @@ describe('OfflineHeuristicAIProvider', () => {
           description: messyDescription,
           marketplace: 'olx',
         },
+        marketplaceCategoryPath: null,
+        limits: { titleMaxLength: 70 },
+        search: null,
+        rejected: { title: [], description: [] },
       };
 
       const output = await provider.analyzeListingSeo(input, 'balanced');
@@ -211,6 +215,32 @@ describe('OfflineHeuristicAIProvider', () => {
       expect(listingSeoOutputSchema.safeParse(output).success).toBe(true);
     });
 
+    it('returns the same recommendations with full 1.1.0 evidence as without it', async () => {
+      const base: ListingSeoInput = {
+        product: {
+          id: 'p1', name: 'retro   sneakers', description: '  classic retro sneakers.  ',
+          category: 'clothing', condition: 'good', tags: ['retro'], imageCount: 2,
+        },
+        listing: { id: 'l1', title: 'retro   sneakers', description: '  classic retro sneakers.  ', marketplace: 'olx' },
+        marketplaceCategoryPath: null,
+        limits: { titleMaxLength: 70 },
+        search: null,
+        rejected: { title: [], description: [] },
+      };
+      const full: ListingSeoInput = {
+        ...base,
+        marketplaceCategoryPath: ['Moda', 'Obuwie'],
+        search: {
+          checkedAt: '2026-12-03T10:00:00.000Z',
+          queries: [{ query: 'retro sneakers', position: null, checked: 50, total: 120 }],
+          missingWords: ['vintage'],
+        },
+        rejected: { title: ['Sneakers'], description: ['Nice shoes.'] },
+      };
+
+      expect(await provider.analyzeListingSeo(full, 'balanced')).toEqual(await provider.analyzeListingSeo(base, 'balanced'));
+    });
+
     it('returns no recommendations when the heuristic changes nothing', async () => {
       const input: ListingSeoInput = {
         product: {
@@ -223,6 +253,10 @@ describe('OfflineHeuristicAIProvider', () => {
           imageCount: 3,
         },
         listing: null,
+        marketplaceCategoryPath: null,
+        limits: { titleMaxLength: 70 },
+        search: null,
+        rejected: { title: [], description: [] },
       };
 
       const output = await provider.analyzeListingSeo(input, 'precise');

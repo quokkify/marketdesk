@@ -623,6 +623,7 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
     olxTaxonomyResolver,
     idGenerator
   );
+  const listingResponseRunRepo = new ListingResponseRunRepository(pool);
   const productAssistanceGraph = new ProductAssistanceGraph(
     productAIDraftService,
     productRepo,
@@ -630,6 +631,7 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
     marketplaceRepo,
     priceResearchRepo,
     aiProvider,
+    { events: eventRepo, responseRuns: listingResponseRunRepo },
     undefined,
     { logger: overrides.logger }
   );
@@ -638,6 +640,9 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
     events: eventRepo,
     ai: aiProvider,
     idFactory: idGenerator,
+    responseRuns: listingResponseRunRepo,
+    now: () => new Date(),
+    logger: overrides.logger,
   });
   const saleVerdictGraph = new SaleVerdictGraph({
     products: productRepo,
@@ -702,7 +707,6 @@ export function buildContainer(overrides: ContainerOverrides = {}): AppContainer
       new ConversationRepository(pool).awaitingReplyCounts(workspaceId),
   });
   const hermesQueryConfig = loadHermesConfig();
-  const listingResponseRunRepo = new ListingResponseRunRepository(pool);
   const listingResponseGraph = new ListingResponseGraph({
     products: productRepo,
     listings: listingRepo,

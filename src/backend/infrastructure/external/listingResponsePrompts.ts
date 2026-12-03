@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 import { ValidationError } from '../../domain/shared/DomainError';
+import { MAX_QUERY_LENGTH, MIN_QUERY_LENGTH, isSafeQuery } from '../../domain/services/listingResponseRules';
 import { SEARCH_NAME_TOO_SHORT, sanitizeSearchName } from './anchorLadderPrompt';
 import { parseJsonObject } from './jsonText';
 import type { ResearchItem } from './priceResearchPrompts';
@@ -11,14 +12,7 @@ import { SELLER_DATA_RULE, sellerDataBlock } from './sellerData';
 
 export const MAX_QUERIES = 3;
 
-const MIN_QUERY_LENGTH = 2;
-const MAX_QUERY_LENGTH = 40;
-const SAFE_QUERY = /^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+){0,3}$/u;
-
-export function isSafeQuery(value: string): boolean {
-  const length = value.trim().length;
-  return length >= MIN_QUERY_LENGTH && length <= MAX_QUERY_LENGTH && SAFE_QUERY.test(value);
-}
+export { isSafeQuery };
 
 const SYSTEM = [
   'You help a seller on a Polish marketplace understand how buyers find an advert.',

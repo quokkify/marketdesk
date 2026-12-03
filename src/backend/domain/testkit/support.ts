@@ -224,6 +224,18 @@ export class InMemoryEventRepository implements IEventRepository {
       (e) => e.productId === productId && types.includes(e.type),
     );
   }
+  async findDismissedByProduct(
+    workspaceId: string,
+    productId: string,
+    types: readonly HermesEventType[],
+    limit: number,
+  ): Promise<HermesEvent[]> {
+    const time = (d: Date | null) => d?.getTime() ?? Number.NEGATIVE_INFINITY;
+    return (await this.findByStatus(workspaceId, 'dismissed'))
+      .filter((e) => e.productId === productId && types.includes(e.type))
+      .sort((a, b) => time(b.resolvedAt) - time(a.resolvedAt) || b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit);
+  }
   async dismissPendingByProduct(
     workspaceId: string,
     productId: string,

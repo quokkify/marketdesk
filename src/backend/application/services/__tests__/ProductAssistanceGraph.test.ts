@@ -6,6 +6,7 @@ import type { IMarketplaceRepository } from '../../../domain/repositories/interf
 import type { IPriceResearchRepository } from '../../../domain/repositories/interfaces/IPriceResearchRepository';
 import { ProductAssistanceGraph } from '../ProductAssistanceGraph';
 import type { ProductAIDraftService } from '../ProductAIDraftService';
+import type { ListingSeoInput } from '../../../domain/agents/MarketDeskAgentCatalog';
 
 const draft = { mode: 'title' as const, fields: { name: 'Camera' }, confidence: 0.7,
   uncertainFields: [], missingInfoQuestions: [], notes: [] };
@@ -19,10 +20,15 @@ function setup(options: {
   stored?: object | null;
   researchError?: Error;
   analyzeListingSeo?: IAIProvider['analyzeListingSeo'];
+  run?: object | null;
+  dismissed?: object[];
+  logger?: { warn: jest.Mock };
+  description?: string;
+  failEvidenceReads?: boolean;
 } = {}) {
   const generateDraft = jest.fn(async () => Ok(draft));
   const product = {
-    id: 'p1', workspaceId: 'w1', name: 'Camera', description: 'Camera with lens and accessories.',
+    id: 'p1', workspaceId: 'w1', name: 'Camera', description: options.description ?? 'Camera with lens and accessories.',
     category: 'Cameras', condition: 'good', tags: [], imageCount: 1,
     costPrice: { amount: 60, currency: 'PLN' }, sellingPrice: { amount: 100, currency: 'PLN' },
     updatedAt: new Date('2026-09-25T10:00:00.000Z'),
@@ -50,9 +56,33 @@ function setup(options: {
     { findByIdForWorkspace: findMarketplace } as unknown as IMarketplaceRepository,
     { findByProduct: findResearch } as unknown as IPriceResearchRepository,
     { analyzeListingSeo } as unknown as IAIProvider,
+    {
+      events: { findDismissedByProduct: jest.fn(async () => {
+        if (options.failEvidenceReads) throw new Error('db down');
+        return options.dismissed ?? [];
+      }) },
+      responseRuns: { findLatestCompleted: jest.fn(async () => {
+        if (options.failEvidenceReads) throw new Error('db down');
+        return options.run ?? null;
+      }) },
+    },
+    undefined,
+    { logger: options.logger },
   );
   return { graph, generateDraft, findResearch, analyzeListingSeo };
 }
+
+const searchRun = {
+  id: 'r1', productId: 'p1', listingId: 'l1', graphVersion: '1', status: 'completed', stage: null, signal: null,
+  probes: [{ status: 'ok', query: 'camera lens', position: 12, total: 80, checked: 80, cards: [], firstPageSize: 40 }],
+  findings: [], fingerprint: 'f', errorCode: null,
+  createdAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+};
+
+const seoAnswer = (field: 'title' | 'description', proposedValue: string) => async () => ({
+  recommendations: [{ field, proposedValue, rationale: 'Because.' }],
+  disclaimer: 'Review before applying.',
+});
 
 describe('ProductAssistanceGraph', () => {
   it('routes pre-creation drafting through the injected Hermes provider service', async () => {
@@ -112,6 +142,83 @@ describe('ProductAssistanceGraph', () => {
     const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
     expect(result.aiIssues).toEqual(['copy']);
     expect(result.price).toMatchObject({ proposed: 95 });
+  });
+
+  describe('revive copy evidence and rules', () => {
+    it('sends search measurements and rejected values to the agent', async () => {
+      const s = setup({
+        run: searchRun,
+        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Old rejected title' } }],
+      });
+      await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      const input = s.analyzeListingSeo.mock.calls[0][0] as ListingSeoInput;
+      expect(input.search?.queries[0]).toMatchObject({ query: 'camera lens', position: 12 });
+      expect(input.limits.titleMaxLength).toBe(70);
+      expect(input.rejected.title).toEqual(['Old rejected title']);
+      expect(input.listing.marketplace).toBe('olx');
+    });
+
+    it('does not offer a description with a seller note', async () => {
+      const logger = { warn: jest.fn() };
+      const s = setup({ logger, analyzeListingSeo: seoAnswer('description', 'Camera with lens. Please confirm the battery before publishing.') });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.description).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+      expect(logger.warn).toHaveBeenCalledWith(
+        { listingId: 'l1', field: 'description', reasons: expect.arrayContaining(['seller_note']) },
+        expect.any(String),
+      );
+    });
+
+    it('does not offer a title equal to a dismissed one', async () => {
+      const s = setup({
+        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Camera Pro Kit' } }],
+        analyzeListingSeo: seoAnswer('title', 'camera pro kit'),
+      });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.title).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('still drops a title over 70 characters without an aiIssue', async () => {
+      const s = setup({ analyzeListingSeo: seoAnswer('title', 'C'.repeat(71)) });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.title).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('leaves out a blank proposed value', async () => {
+      const s = setup({ analyzeListingSeo: seoAnswer('description', '   ') });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.description).toBeUndefined();
+      expect(result.aiIssues).not.toContain('copy');
+    });
+
+    it('does not name copy as an issue when the evidence reads fail', async () => {
+      const logger = { warn: jest.fn() };
+      const s = setup({ failEvidenceReads: true, logger });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(result.aiIssues).toEqual([]);
+      expect(result.description).toMatchObject({ proposed: 'Camera with lens and bag.' });
+      const input = s.analyzeListingSeo.mock.calls[0][0] as ListingSeoInput;
+      expect(input.search).toBeNull();
+      expect(input.rejected).toEqual({ title: [], description: [] });
+    });
+
+    it('names copy as an issue, keeps the rest and logs no text when the input exceeds the schema', async () => {
+      const description = `SECRET-DESCRIPTION ${'x'.repeat(2100)}`;
+      const logger = { warn: jest.fn() };
+      const s = setup({ description, logger });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(s.analyzeListingSeo).not.toHaveBeenCalled();
+      expect(result.aiIssues).toContain('copy');
+      expect(result.title).toBeUndefined();
+      expect(result.description).toBeUndefined();
+      expect(result.price).toMatchObject({ proposed: 95 });
+      expect(result.priceGuard).toBeDefined();
+      expect(result.missingFacts).toBeDefined();
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('SECRET-DESCRIPTION');
+    });
   });
 
   it('refuses a listing that is not expired before calling Hermes', async () => {

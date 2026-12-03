@@ -16,6 +16,8 @@ import {
   ServiceUnavailableError,
 } from '../../domain/shared/DomainError';
 import { OLX_CONDITION_REQUIRED_MESSAGE } from '../../domain/services/OlxCategoryGuard';
+import { hardCopyRejections } from '../../domain/services/listingCopyRules';
+import { OLX_TITLE_MAX_LENGTH } from '../../domain/services/revivalRules';
 import type { HermesEvent } from '../../domain/entities/HermesEvent';
 import type { Listing } from '../../domain/entities/Listing';
 import type { Marketplace } from '../../domain/entities/Marketplace';
@@ -102,6 +104,9 @@ export class ApproveHermesEventUseCase {
         )
       );
     }
+
+    const copyRefusal = this.refuseUnusableCopy(event.proposedChange);
+    if (copyRefusal) return copyRefusal;
 
     const approved = event.approve();
     if (approved.isErr()) return approved;
@@ -216,6 +221,26 @@ export class ApproveHermesEventUseCase {
     }
   }
 
+  private refuseUnusableCopy(change: ProposedChange | null): Err<InvalidStateError> | null {
+    if (change?.kind !== 'title' && change?.kind !== 'description') return null;
+    const reasons = hardCopyRejections(change.kind, change.to, { proposal: false });
+    if (reasons.includes('title_too_long')) {
+      return Err(
+        new InvalidStateError(
+          `This suggestion cannot be applied: the title is longer than ${OLX_TITLE_MAX_LENGTH} characters for OLX`
+        )
+      );
+    }
+    if (reasons.includes('seller_note')) {
+      return Err(
+        new InvalidStateError(
+          'This suggestion cannot be applied: the text contains a note meant for the seller'
+        )
+      );
+    }
+    return null;
+  }
+
   private async findListingSeoRecommendation(
     event: HermesEvent
   ): Promise<AgentRecommendationRecord | null> {
@@ -250,6 +275,9 @@ export class ApproveHermesEventUseCase {
         this.listingSeoSourceFor(product.value, listing) === recommendation.sourceFingerprint
     );
     if (!sourceStillMatches) return null;
+
+    const copyRefusal = this.refuseUnusableCopy(change);
+    if (copyRefusal) return copyRefusal;
 
     const replayTargetsReady = await this.ensureListingSeoReplayTargetsReady(event, listings);
     if (replayTargetsReady.isErr()) return replayTargetsReady;

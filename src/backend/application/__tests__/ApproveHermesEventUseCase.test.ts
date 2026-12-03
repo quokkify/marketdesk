@@ -74,6 +74,10 @@ function listingSeoSourceFor(product: Product, listing: Listing | null = null): 
           marketplace: listing.marketplaceId,
         }
       : null,
+    marketplaceCategoryPath: null,
+    limits: { titleMaxLength: 70 },
+    search: null,
+    rejected: { title: [], description: [] },
   });
 }
 
@@ -346,6 +350,124 @@ describe('ApproveHermesEventUseCase', () => {
       changes: { description },
     });
     expect(activityLog.entries[0].metadata.marketplaceSync).toMatchObject({ status: 'queued' });
+  });
+
+  it.each([
+    {
+      name: 'a title longer than the OLX limit',
+      proposedChange: { kind: 'title' as const, field: 'title' as const, from: 'Lamp', to: 'L'.repeat(77) },
+      message: 'This suggestion cannot be applied: the title is longer than 70 characters for OLX',
+    },
+    {
+      name: 'a description with a note meant for the seller',
+      proposedChange: {
+        kind: 'description' as const,
+        field: 'description' as const,
+        from: 'A beautiful vintage brass lamp in excellent condition.',
+        to: 'Lampa w dobrym stanie; przed publikacją warto potwierdzić stan produktu.',
+      },
+      message: 'This suggestion cannot be applied: the text contains a note meant for the seller',
+    },
+  ])('refuses to approve $name and leaves the event pending', async ({ proposedChange, message }) => {
+    const { useCase, eventRepo, listingRepo, product, publishQueue, activityLog } = setup();
+    listingRepo.items.set(
+      'lst-live-guard',
+      unwrap(
+        Listing.create({
+          id: 'lst-live-guard',
+          productId: 'prod-1',
+          marketplaceId: 'mp-1',
+          marketplaceListingId: 'olx-guard',
+          price: money(100),
+          status: 'live',
+        })
+      )
+    );
+    const event = unwrap(
+      HermesEvent.create({
+        id: 'evt-copy-guard',
+        workspaceId: 'ws-1',
+        productId: 'prod-1',
+        type: 'listing_optimization',
+        severity: 'info',
+        title: 'Improve copy',
+        proposedChange,
+      })
+    );
+    await eventRepo.save(event);
+
+    const result = await useCase.execute({ eventId: event.id, workspaceId: 'ws-1', actorId: 'user-1' });
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error).toBeInstanceOf(InvalidStateError);
+      expect(result.error.message).toBe(message);
+    }
+    expect(product.name).toBe('Lamp');
+    expect(product.description).toBe('A beautiful vintage brass lamp in excellent condition.');
+    expect(publishQueue.jobs).toHaveLength(0);
+    expect(activityLog.entries).toHaveLength(0);
+    expect((await eventRepo.findById(event.id))?.status).toBe('pending_review');
+  });
+
+  it('refuses to reconcile an applied listing-seo title longer than the OLX limit', async () => {
+    const { useCase, eventRepo, product, listingRepo, publishQueue, activityLog } = setup();
+    const liveListing = unwrap(
+      Listing.create({
+        id: 'lst-live-reconcile-guard',
+        productId: 'prod-1',
+        marketplaceId: 'mp-1',
+        marketplaceListingId: 'olx-reconcile-guard',
+        price: money(100),
+        status: 'live',
+      })
+    );
+    listingRepo.items.set(liveListing.id, liveListing);
+    const source = listingSeoSourceFor(product, liveListing);
+    const longTitle = 'L'.repeat(77);
+    const event = unwrap(
+      HermesEvent.create({
+        id: 'evt-listing-seo-reconcile-guard',
+        workspaceId: 'ws-1',
+        productId: 'prod-1',
+        type: 'suggested_better_title',
+        severity: 'info',
+        title: 'Listing SEO suggestion: title',
+        proposedChange: { kind: 'title', field: 'title', from: 'Lamp', to: longTitle },
+      })
+    );
+    unwrap(event.approve());
+    unwrap(event.markApplied());
+    await eventRepo.save(event);
+    await eventRepo.recordAgentRecommendationOutcome({
+      id: 'evt-listing-seo-reconcile-guard-recommendation',
+      workspaceId: 'ws-1',
+      productId: 'prod-1',
+      eventId: event.id,
+      agentId: 'listing-seo',
+      agentVersion: '1.0.0',
+      creativityPreset: 'balanced',
+      sourceFingerprint: source,
+      recommendationFingerprint: listingSeoRecommendationFingerprint(source, longTitle),
+      outcome: 'suggested',
+      suggestedAt: new Date(),
+      approvedAt: new Date(),
+      appliedAt: new Date(),
+    });
+
+    const result = await useCase.execute({ eventId: event.id, workspaceId: 'ws-1', actorId: 'user-1' });
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error).toBeInstanceOf(InvalidStateError);
+      expect(result.error.message).toBe(
+        'This suggestion cannot be applied: the title is longer than 70 characters for OLX'
+      );
+    }
+    expect(product.name).toBe('Lamp');
+    expect(publishQueue.jobs).toHaveLength(0);
+    expect(activityLog.entries).toHaveLength(0);
+    expect((await eventRepo.findById(event.id))?.status).toBe('applied');
   });
 
   it.each([
