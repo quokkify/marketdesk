@@ -110,6 +110,27 @@ describe('buildListingSeoInput', () => {
     expect(input.rejected.title).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(input.rejected.description).toEqual(['x'.repeat(500), 'y', 'z']);
   });
+
+  it('cuts an over-long rejected title to the prompt length so the input still parses', () => {
+    const input = build({ rejected: { title: ['t'.repeat(900)], description: [] } });
+    expect(input.rejected.title).toEqual(['t'.repeat(200)]);
+  });
+
+  it('drops empty and whitespace-only rejected values before taking the newest', () => {
+    const input = build({
+      rejected: {
+        title: ['', '  ', 'a', 'b', 'c', 'd', 'e', 'f'],
+        description: ['', ' \n', 'x', 'y', 'z', 'w'],
+      },
+    });
+    expect(input.rejected.title).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(input.rejected.description).toEqual(['x', 'y', 'z']);
+  });
+
+  it('search is null when every stored query is unsafe', () => {
+    const dirty = { ...run, probes: run.probes.map((p) => ({ ...p, query: 'bad <query>' })) };
+    expect(build({ run: dirty }).search).toBeNull();
+  });
 });
 
 describe('searchEvidenceLine', () => {

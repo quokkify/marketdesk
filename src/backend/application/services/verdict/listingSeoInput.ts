@@ -6,6 +6,7 @@ import { OLX_TITLE_MAX_LENGTH } from '../../../domain/services/revivalRules';
 import type { ListingResponseRun } from '../../../../shared/types';
 
 export const SEARCH_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const REJECTED_TITLE_PROMPT_LENGTH = 200;
 export const REJECTED_DESCRIPTION_PROMPT_LENGTH = 500;
 
 const MAX_QUERIES = 3;
@@ -52,12 +53,17 @@ export function buildListingSeoInput(params: {
     limits: { titleMaxLength: OLX_TITLE_MAX_LENGTH },
     search: listing ? buildSearch(run, product.name, now) : null,
     rejected: {
-      title: rejected.title.slice(0, MAX_REJECTED_TITLES),
-      description: rejected.description
-        .slice(0, MAX_REJECTED_DESCRIPTIONS)
-        .map((text) => text.slice(0, REJECTED_DESCRIPTION_PROMPT_LENGTH)),
+      title: promptValues(rejected.title, MAX_REJECTED_TITLES, REJECTED_TITLE_PROMPT_LENGTH),
+      description: promptValues(rejected.description, MAX_REJECTED_DESCRIPTIONS, REJECTED_DESCRIPTION_PROMPT_LENGTH),
     },
   };
+}
+
+function promptValues(values: string[], max: number, length: number): string[] {
+  return values
+    .filter((value) => value.trim() !== '')
+    .slice(0, max)
+    .map((value) => value.slice(0, length));
 }
 
 function buildSearch(run: ListingResponseRun | null, title: string, now: Date): Search | null {
