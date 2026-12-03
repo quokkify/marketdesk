@@ -22,10 +22,12 @@ function setup(options: {
   run?: object | null;
   dismissed?: object[];
   logger?: { warn: jest.Mock };
+  description?: string;
+  failEvidenceReads?: boolean;
 } = {}) {
   const generateDraft = jest.fn(async () => Ok(draft));
   const product = {
-    id: 'p1', workspaceId: 'w1', name: 'Camera', description: 'Camera with lens and accessories.',
+    id: 'p1', workspaceId: 'w1', name: 'Camera', description: options.description ?? 'Camera with lens and accessories.',
     category: 'Cameras', condition: 'good', tags: [], imageCount: 1,
     costPrice: { amount: 60, currency: 'PLN' }, sellingPrice: { amount: 100, currency: 'PLN' },
     updatedAt: new Date('2026-09-25T10:00:00.000Z'),
@@ -54,8 +56,14 @@ function setup(options: {
     { findByProduct: findResearch } as unknown as IPriceResearchRepository,
     { analyzeListingSeo } as unknown as IAIProvider,
     {
-      events: { findDismissedByProduct: jest.fn(async () => options.dismissed ?? []) },
-      responseRuns: { findLatestCompleted: jest.fn(async () => options.run ?? null) },
+      events: { findDismissedByProduct: jest.fn(async () => {
+        if (options.failEvidenceReads) throw new Error('db down');
+        return options.dismissed ?? [];
+      }) },
+      responseRuns: { findLatestCompleted: jest.fn(async () => {
+        if (options.failEvidenceReads) throw new Error('db down');
+        return options.run ?? null;
+      }) },
     },
     undefined,
     { logger: options.logger },
@@ -186,9 +194,30 @@ describe('ProductAssistanceGraph', () => {
     });
 
     it('does not name copy as an issue when the evidence reads fail', async () => {
-      const s = setup();
+      const logger = { warn: jest.fn() };
+      const s = setup({ failEvidenceReads: true, run: searchRun,
+        dismissed: [{ type: 'suggested_better_title', proposedChange: { to: 'Old' } }], logger });
       const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
       expect(result.aiIssues).toEqual([]);
+      expect(result.description).toMatchObject({ proposed: 'Camera with lens and bag.' });
+      const input = s.analyzeListingSeo.mock.calls[0][0] as any;
+      expect(input.search).toBeNull();
+      expect(input.rejected).toEqual({ title: [], description: [] });
+    });
+
+    it('names copy as an issue, keeps the rest and logs no text when the input exceeds the schema', async () => {
+      const description = `SECRET-DESCRIPTION ${'x'.repeat(2100)}`;
+      const logger = { warn: jest.fn() };
+      const s = setup({ description, logger });
+      const result = await s.graph.proposeRevival({ workspaceId: 'w1', listingId: 'l1' });
+      expect(s.analyzeListingSeo).not.toHaveBeenCalled();
+      expect(result.aiIssues).toContain('copy');
+      expect(result.title).toBeUndefined();
+      expect(result.description).toBeUndefined();
+      expect(result.price).toMatchObject({ proposed: 95 });
+      expect(result.priceGuard).toBeDefined();
+      expect(result.missingFacts).toBeDefined();
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('SECRET-DESCRIPTION');
     });
   });
 

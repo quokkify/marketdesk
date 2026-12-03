@@ -1,7 +1,7 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import { z } from 'zod';
 import type {
-  ProductAIDraft, ProductAIDraftRequest, RevivalAiStep, RevivalProposal,
+  ListingResponseRun, ProductAIDraft, ProductAIDraftRequest, RevivalAiStep, RevivalProposal,
 } from '../../../shared/types';
 import { OFFLINE_AI_NOTICE, type IAIProvider } from '../../domain/ports/IAIProvider';
 import { listingSeoInputSchema, listingSeoOutputSchema, type ListingSeoOutput } from '../../domain/agents/MarketDeskAgentCatalog';
@@ -18,7 +18,6 @@ import { InvalidStateError, NotFoundError } from '../../domain/shared/DomainErro
 import { missingFacts, priceGuard, REVIVAL_REFUSAL_MESSAGE } from '../../domain/services/revivalRules';
 import type { ProductAIDraftService, ProductDraftLogger } from './ProductAIDraftService';
 import { checkProposedCopy } from '../../domain/services/listingCopyRules';
-import type { ListingResponseRun } from '../../../shared/types';
 import { buildListingSeoInput, type RejectedCopy } from './verdict/listingSeoInput';
 import { loadSeoEvidence } from './verdict/ListingSeoProposals';
 import { withAiUsageScope } from '../ai/aiUsageScope';
