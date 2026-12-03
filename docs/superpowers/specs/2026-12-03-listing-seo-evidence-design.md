@@ -130,10 +130,13 @@ rejected: { title: string[], description: string[] }   // newest first
 - The profile version becomes `1.1.0`: the literal in the `MarketDeskAgentProfile` type and the
   "v1.0.0" inside the instruction string change with it. `HermesAI.analyzeListingSeo` hand-writes
   only the output JSON schema, so it needs no change.
-- Version and input are part of the source fingerprint and the idempotency key. A new response
-  run or a new dismissal therefore changes the fingerprint, and the next Analyze may produce a
-  suggestion inside the 30-day window. That is intended: the owner asked again after new evidence
-  or after saying no, and the copy rules stop the same text from coming back.
+- The source fingerprint stays a hash of the advert subject only (the `product` and `listing`
+  parts, byte-identical to `1.0.0`), not of the whole input. `ApproveHermesEventUseCase` recomputes
+  it from the live product and listing when it reconciles an applied suggestion, so it must not
+  change when a response run or a dismissal appears (found during implementation, 2026-12-03).
+  Duplicate suppression is keyed on the source plus the proposed value: after new evidence or a
+  dismissal the next Analyze may still produce a suggestion inside the 30-day window whenever the
+  agent proposes different text, and the copy rules stop rejected text from coming back.
 
 ### 3. Instruction
 

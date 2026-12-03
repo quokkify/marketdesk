@@ -326,14 +326,15 @@ it('adds the search line to the event detail', …)
 it('keeps today\'s detail when there is no response run', …)        // no 'Search check' in detail
 it('still calls the agent when the run read throws', …)             // responseRuns.findLatestCompleted rejects → ai called with search: null, logger.warn called once without any text field
 it('still calls the agent when the dismissed read throws', …)       // rejected is { title: [], description: [] }
-it('a new dismissal changes the source fingerprint', …)             // two runs, one more dismissed title in between → different sourceFingerprint in the recorded outcomes
+it('evidence does not change the source fingerprint', …)            // two runs, a response run and one more dismissed title in between → same sourceFingerprint in the recorded outcomes
+it('a different value after new evidence is still offered', …)       // second run, agent returns other text → a new event; the same text again → suppressed
 ```
 
 - [ ] **Step 2: Run** `npx jest src/backend/application/services/verdict/__tests__/ListingSeoProposals.test.ts` — expected: FAIL.
 
 - [ ] **Step 3: Implement.**
   - `loadSeoEvidence`: `findLatestCompleted(workspaceId, listingId)` only when `listingId` is set; `findDismissedByProduct(workspaceId, productId, ['suggested_better_title', 'update_description'], 20)`, split by type, values from `proposedChange.to`. Each read in its own try/catch → `null` / empty, `logger.warn({ productId, part: 'response_run' | 'dismissed' }, …)`.
-  - `propose`: `rawInput = buildListingSeoInput(...)`; fingerprints and the failure path stay as they are.
+  - `propose`: `rawInput = buildListingSeoInput(...)`; fingerprints and the failure path stay as they are. `seoSourceFingerprint` / `rawSeoSourceFingerprint` hash only the `product` and `listing` parts (Task 2), so evidence never changes the source.
   - Per recommendation, before the duplicate lookup: `checkProposedCopy({ field, value: proposedValue, current, rejected: <full stored texts of that field> })`. Any reason → record `suppressed` with the usual fingerprint, `logger.warn({ productId, field, reasons }, 'Listing SEO suggestion dropped')`, continue.
   - Detail: the current string, then `\n` + `searchEvidenceLine(input.search, field)` when it is not null, before the offline notice is applied.
 
