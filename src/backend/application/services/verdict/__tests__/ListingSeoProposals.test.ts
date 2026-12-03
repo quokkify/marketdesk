@@ -141,6 +141,13 @@ describe('ListingSeoProposals', () => {
     expect(warn.mock.calls[0][0]).toEqual({ productId: 'p1', field: 'description', reasons: ['seller_note'] });
   });
 
+  it('drops a proposed description with an ambiguous seller phrase', async () => {
+    const { events, service, warn } = setup([[description('Według opisu są w bardzo dobrym stanie wizualnym.')]]);
+    expect(await service.propose(workspace, product, listing)).toEqual([]);
+    expect(outcomes(events).map((row) => row.outcome)).toEqual(['suppressed']);
+    expect(warn.mock.calls[0][0]).toEqual({ productId: 'p1', field: 'description', reasons: ['seller_note'] });
+  });
+
   it('drops a rewording equal to a dismissed value after normalisation', async () => {
     const { events, service, warn } = setup([[title('  OLD   Title ')]]);
     await dismiss(events, 'd1', 'suggested_better_title', 'old title');

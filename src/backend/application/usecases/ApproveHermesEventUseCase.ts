@@ -223,7 +223,7 @@ export class ApproveHermesEventUseCase {
 
   private refuseUnusableCopy(change: ProposedChange | null): Err<InvalidStateError> | null {
     if (change?.kind !== 'title' && change?.kind !== 'description') return null;
-    const reasons = hardCopyRejections(change.kind, change.to);
+    const reasons = hardCopyRejections(change.kind, change.to, { proposal: false });
     if (reasons.includes('title_too_long')) {
       return Err(
         new InvalidStateError(

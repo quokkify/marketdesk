@@ -64,6 +64,15 @@ describe('buildInfoCheck seller note', () => {
     expect(unlisted.reasons.map((r) => r.message)).not.toContain(NOTE_MESSAGE);
   });
 
+  it.each([
+    'Proszę potwierdzić dostępność przed przyjazdem.',
+    'Odbiór wymaga potwierdzenia.',
+    'Wymiary według opisu producenta.',
+  ])('adds nothing for the ordinary advert sentence "%s"', async (sentence) => {
+    const result = await build({ description: `${CLEAN} ${sentence}` }).run();
+    expect(result.reasons.map((r) => r.message)).not.toContain(NOTE_MESSAGE);
+  });
+
   it('keeps both reasons when the recheck already flagged the description', async () => {
     const result = await build({
       description: LEAK,
