@@ -6,6 +6,7 @@ import { OLX_TITLE_MAX_LENGTH } from '../../../../domain/services/revivalRules';
 import { InMemoryEventRepository, sequentialIdFactory, unwrap } from '../../../../domain/testkit/support';
 import type { ListingResponseRun } from '../../../../../shared/types';
 import { ListingSeoProposals, loadSeoEvidence } from '../ListingSeoProposals';
+import { REJECTED_DESCRIPTION_PROMPT_LENGTH } from '../listingSeoInput';
 
 const WS = 'ws-1';
 const TITLE = 'Apple AirPods 4 MXP63ZM/A, etui USB-C, bez ANC';
@@ -56,7 +57,7 @@ type Recommendation = { field: 'title' | 'description'; proposedValue: string; r
 
 function setup(
   recommendations: Recommendation[][],
-  options: { run?: ListingResponseRun | null; runError?: boolean } = {},
+  options: { run?: ListingResponseRun | null; runError?: boolean; offline?: boolean } = {},
 ) {
   const events = new InMemoryEventRepository();
   const queue = [...recommendations];
@@ -71,7 +72,7 @@ function setup(
   const warn = jest.fn();
   const service = new ListingSeoProposals({
     events,
-    ai: { analyzeListingSeo } as never,
+    ai: { analyzeListingSeo, ...(options.offline ? { activeProvider: async () => 'offline' } : {}) } as never,
     idFactory: sequentialIdFactory('id'),
     responseRuns: { findLatestCompleted },
     now: () => NOW,
@@ -148,12 +149,29 @@ describe('ListingSeoProposals', () => {
   });
 
   it('checks the full stored dismissed text, not the cut prompt value', async () => {
-    const long = `${'a'.repeat(250)} end`;
-    const { events, service, analyzeListingSeo } = setup([[description(long)]]);
+    const long = `${'a'.repeat(REJECTED_DESCRIPTION_PROMPT_LENGTH)} distinguishing tail`;
+    const { events, service, analyzeListingSeo, warn } = setup([[description(long)]]);
     await dismiss(events, 'd1', 'update_description', long);
     expect(await service.propose(workspace, product, listing)).toEqual([]);
     const input = (analyzeListingSeo.mock.calls[0] as unknown[])[0] as { rejected: { description: string[] } };
-    expect(input.rejected.description[0]).toHaveLength(long.length);
+    expect(input.rejected.description[0]).toHaveLength(REJECTED_DESCRIPTION_PROMPT_LENGTH);
+    expect(warn.mock.calls[0][0]).toEqual({ productId: 'p1', field: 'description', reasons: ['repeats_rejected'] });
+  });
+
+  it('drops the same over-long title on consecutive runs, checking copy before the duplicate lookup', async () => {
+    const tooLong = 'x'.repeat(OLX_TITLE_MAX_LENGTH + 1);
+    const { events, service } = setup([[title(tooLong)], [title(tooLong)]]);
+    expect(await service.propose(workspace, product, listing)).toEqual([]);
+    expect(await service.propose(workspace, product, listing)).toEqual([]);
+    expect(events.items.size).toBe(0);
+    expect(outcomes(events).map((row) => row.outcome)).toEqual(['suppressed', 'suppressed']);
+  });
+
+  it('drops a seller-note description when the provider answers offline', async () => {
+    const { events, service } = setup([[description('Słuchawki. Przed publikacją warto potwierdzić stan.')]], { offline: true });
+    expect(await service.propose(workspace, product, listing)).toEqual([]);
+    expect(events.items.size).toBe(0);
+    expect(outcomes(events).map((row) => row.outcome)).toEqual(['suppressed']);
   });
 
   it('drops a blank value as empty', async () => {
@@ -214,13 +232,18 @@ describe('ListingSeoProposals', () => {
   });
 
   it('a different value after new evidence is still offered', async () => {
-    const { service } = setup([
+    const { events, service, findLatestCompleted, analyzeListingSeo } = setup([
       [title('Apple AirPods 4 etui USB-C')],
       [title('AirPods 4 Apple, etui USB-C')],
       [title('AirPods 4 Apple, etui USB-C')],
-    ]);
+    ], { run: null });
     expect(await service.propose(workspace, product, listing)).toHaveLength(1);
+    findLatestCompleted.mockResolvedValue(run);
+    await dismiss(events, 'd1', 'suggested_better_title', 'Apple AirPods 4 etui USB-C');
     expect(await service.propose(workspace, product, listing)).toHaveLength(1);
+    const second = (analyzeListingSeo.mock.calls[1] as unknown[])[0] as { search: unknown; rejected: { title: string[] } };
+    expect(second.search).not.toBeNull();
+    expect(second.rejected.title).toEqual(['Apple AirPods 4 etui USB-C']);
     expect(await service.propose(workspace, product, listing)).toHaveLength(0);
   });
 });
