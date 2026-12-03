@@ -92,6 +92,21 @@ export class EventRepository implements IEventRepository {
     return rows.map((row) => EventMapper.toDomain(row));
   }
 
+  async findDismissedByProduct(
+    workspaceId: string,
+    productId: string,
+    types: readonly HermesEventType[],
+    limit: number,
+  ): Promise<HermesEvent[]> {
+    const { rows } = await query<HermesEventRow>(
+      `${EVENT_SELECT} WHERE workspace_id = $1 AND product_id = $2 AND status = 'dismissed' AND type = ANY($3::text[])
+       ORDER BY resolved_at DESC NULLS LAST, created_at DESC LIMIT $4`,
+      [workspaceId, productId, [...types], limit],
+      this.queryClient,
+    );
+    return rows.map((row) => EventMapper.toDomain(row));
+  }
+
   async dismissPendingByProduct(
     workspaceId: string,
     productId: string,

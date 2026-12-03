@@ -11,6 +11,8 @@ export interface IEventRepository {
   findPendingReview(workspaceId: string): Promise<HermesEvent[]>;
   /** The product's pending_review events of the given types. */
   findPendingByProduct(workspaceId: string, productId: string, types: readonly HermesEventType[]): Promise<HermesEvent[]>;
+  /** The product's dismissed events of the given types, newest resolved first, at most `limit`. */
+  findDismissedByProduct(workspaceId: string, productId: string, types: readonly HermesEventType[], limit: number): Promise<HermesEvent[]>;
   /**
    * Dismisses the product's events of the given types that are still pending_review when the write
    * runs; an event resolved meanwhile is left as it is. Returns how many were dismissed.

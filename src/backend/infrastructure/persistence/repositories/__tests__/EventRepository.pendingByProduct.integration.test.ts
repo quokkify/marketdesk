@@ -15,7 +15,7 @@ const P2 = '00000000-0000-4000-8000-0000000000b2';
 const P3 = '00000000-0000-4000-8000-0000000000b3';
 const PRICE_TYPES: HermesEventType[] = ['suggested_lower_price', 'suggested_higher_price', 'price_estimate_unavailable'];
 
-function event(id: string, workspaceId: string, productId: string, type: HermesEventType, status: HermesEventStatus = 'pending_review'): HermesEvent {
+function event(id: string, workspaceId: string, productId: string, type: HermesEventType, status: HermesEventStatus = 'pending_review', resolvedAt: Date = new Date()): HermesEvent {
   return unwrap(HermesEvent.create({
     id: `00000000-0000-4000-8000-0000000000${id}`,
     workspaceId,
@@ -27,7 +27,7 @@ function event(id: string, workspaceId: string, productId: string, type: HermesE
       ? { kind: 'title', field: 'title', from: 'Widget', to: 'Widget X' }
       : type === 'price_estimate_unavailable' ? null : { kind: 'price', field: 'price', from: 100, to: 90 },
     status,
-    resolvedAt: status === 'dismissed' ? new Date() : null,
+    resolvedAt: status === 'dismissed' ? resolvedAt : null,
   }));
 }
 
@@ -122,5 +122,23 @@ describeDb('EventRepository pending price events by product (PostgreSQL integrat
     expect((await repo.findById('00000000-0000-4000-8000-000000000012'))?.resolvedAt).not.toBeNull();
     expect(await status('13')).toBe('pending_review');
     expect(await status('14')).toBe('pending_review');
+  });
+
+  it('returns the product\'s newest dismissed events of the given types, limited, ordered by resolved_at', async () => {
+    if (!ready) return;
+    const repo = new EventRepository(pool, client);
+    const P4 = '00000000-0000-4000-8000-0000000000b4';
+    await repo.saveAll([
+      event('21', WS, P4, 'suggested_better_title', 'dismissed', new Date('2026-11-01T10:00:00.000Z')),
+      event('22', WS, P4, 'suggested_better_title', 'dismissed', new Date('2026-11-03T10:00:00.000Z')),
+      event('23', WS, P4, 'suggested_better_title', 'dismissed', new Date('2026-11-02T10:00:00.000Z')),
+      event('24', WS, P4, 'suggested_better_title'),
+      event('25', WS, P4, 'suggested_lower_price', 'dismissed', new Date('2026-11-04T10:00:00.000Z')),
+      event('26', WS, P1, 'suggested_better_title', 'dismissed', new Date('2026-11-05T10:00:00.000Z')),
+    ]);
+
+    const found = await repo.findDismissedByProduct(WS, P4, ['suggested_better_title', 'update_description'], 2);
+
+    expect(found.map((e) => e.id.slice(-2))).toEqual(['22', '23']);
   });
 });
