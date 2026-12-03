@@ -17,7 +17,7 @@ public class VerdictService extends MarketDeskApiService {
   private static final String HERMES_SETTINGS = "/api/settings/hermes";
   private static final String WORKSPACE = "/api/workspaces/%s";
   private static final String EMPTY_BODY = "{}";
-  private static final String SEO_ENABLED_PATCH = "{\"agents\": {\"listingSeo\": {\"enabled\": true}}}";
+  private static final String SEO_ENABLED_PATCH = "{\"agents\": {\"listingSeo\": {\"enabled\": %s}}}";
 
   public ValidatableResponse runAnalyze(String token, String productId) {
     return post(authorized(token), HERMES_RUN.formatted(productId), EMPTY_BODY);
@@ -55,8 +55,8 @@ public class VerdictService extends MarketDeskApiService {
     return post(authorized(token), IMPROVEMENTS.formatted(productId), EMPTY_BODY);
   }
 
-  public ValidatableResponse enableListingSeo(String token) {
-    return patch(authorized(token), HERMES_SETTINGS, SEO_ENABLED_PATCH);
+  public ValidatableResponse setListingSeo(String token, boolean enabled) {
+    return patch(authorized(token), HERMES_SETTINGS, SEO_ENABLED_PATCH.formatted(enabled));
   }
 
   public ValidatableResponse setWorkspaceCurrency(String token, String workspaceId, String currency) {

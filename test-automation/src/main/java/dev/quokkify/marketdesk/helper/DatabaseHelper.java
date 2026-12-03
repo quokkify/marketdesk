@@ -25,11 +25,13 @@ public class DatabaseHelper {
 
   // A listing SEO title suggestion as Analyze stores it, pending review.
   private static final String PENDING_TITLE_SUGGESTION = "INSERT INTO hermes_events (id, workspace_id, product_id,"
-      + " type, severity, status, title, detail, proposed_change, autonomy_decision, source)"
+      + " type, severity, status, title, detail, proposed_change, autonomy_decision, source, created_at,"
+      + " idempotency_key)"
       + " SELECT :eventId, workspace_id, id, 'suggested_better_title', 'info', 'pending_review',"
       + " 'Listing SEO suggestion: title', 'Seeded by the stand test.',"
       + " jsonb_build_object('kind', 'title', 'field', 'title', 'from', name, 'to', CAST(:title AS text)),"
-      + " 'pending_review', 'hermes' FROM products WHERE id = :productId";
+      + " 'pending_review', 'hermes', CURRENT_TIMESTAMP AT TIME ZONE 'UTC', :idempotencyKey"
+      + " FROM products WHERE id = :productId";
 
   public void markListingExpired(String listingId, String advertId) {
     // fromTransaction opens a session for this call only, commits or rolls back, and closes it.
@@ -62,6 +64,7 @@ public class DatabaseHelper {
             PENDING_TITLE_SUGGESTION)
         .setParameter("eventId", eventId)
         .setParameter("title", title)
+        .setParameter("idempotencyKey", "qa-seed:" + eventId)
         .setParameter("productId", UUID.fromString(productId))
         .executeUpdate());
     if (inserted != 1) {

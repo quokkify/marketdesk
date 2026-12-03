@@ -27,7 +27,8 @@ import org.apache.http.HttpStatus;
 // Canned answers of the stand's MockServer: the Hermes research profile, addressed per product name and graph node;
 // the buyer-queries call of the main profile, addressed per product name; and synthetic OLX search pages, addressed
 // per query. Each test uses its own product name and query, so parallel tests never share an answer. Nothing here
-// clears the mock: other tests' answers stay in place.
+// clears the mock: other tests' answers stay in place. The listing SEO answers follow the same convention, addressed
+// per product id; only the main profile's probe answers are removed again, because they switch the whole app.
 public class HermesMockSteps extends ApiSteps<HermesMockVerification> {
 
   private static final String ANSWERS = "hermes/research/";
@@ -102,18 +103,41 @@ public class HermesMockSteps extends ApiSteps<HermesMockVerification> {
 
   // The main profile has no probe answers on the stand, so every AI call but the buyer-queries one runs on the
   // offline heuristics. The listing SEO call reaches the mock only while the probe answers; the switch is global,
-  // so only a @Sequential test may make it, and it must take the profile offline again afterwards.
+  // so only a class whose tests are all @Sequential may make it, once, and take the profile offline again after.
   @Step("The main Hermes profile answers its health probe and the app routes AI calls to it")
   public void bringMainProfileOnline(AccountPojo account) {
     MockServerExpectationPojo.mainProfileProbe().forEach(this::register);
     awaitActiveProvider(account, HERMES);
   }
 
+  // Each clear is attempted even when the other one fails, and the wait for the offline heuristics always runs: a
+  // stand left online sends the AI calls of every later test to the mock. The account may be null when the online
+  // switch failed before a session existed; the clears still run, and the step then fails because it cannot confirm.
   @Step("The main Hermes profile stops answering its health probe and the app is back on the offline heuristics")
   public void takeMainProfileOffline(AccountPojo account) {
-    verification.isCleared(service.clearExpectations(MockServerExpectationPojo.HttpRequest.mainProfileModels()));
-    verification.isCleared(service.clearExpectations(MockServerExpectationPojo.HttpRequest.mainProfileToolsets()));
-    awaitActiveProvider(account, OFFLINE);
+    RuntimeException clearFailure = null;
+    for (MockServerExpectationPojo.HttpRequest probe : List.of(MockServerExpectationPojo.HttpRequest.mainProfileModels(),
+        MockServerExpectationPojo.HttpRequest.mainProfileToolsets())) {
+      try {
+        verification.isCleared(service.clearExpectations(probe));
+      } catch (RuntimeException | AssertionError e) {
+        clearFailure = clearFailure == null ? new IllegalStateException("Could not clear a main profile probe answer", e)
+            : clearFailure;
+      }
+    }
+    if (account == null) {
+      throw new AssertionError("No session to confirm the switch back: the stand's main Hermes profile may still be"
+          + " online; later tests that expect offline heuristics will fail", clearFailure);
+    }
+    try {
+      awaitActiveProvider(account, OFFLINE);
+    } catch (RuntimeException e) {
+      throw new AssertionError("The stand's main Hermes profile is still online; later tests that expect offline"
+          + " heuristics will fail", e);
+    }
+    if (clearFailure != null) {
+      throw clearFailure;
+    }
   }
 
   // The agent input is the JSON inside the <seller_data> block of the user message.
