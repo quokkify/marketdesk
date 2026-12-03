@@ -176,4 +176,51 @@ public class ProductVerification extends BaseApiVerification<ProductVerification
     MatcherAssert.assertThat(actual, Matchers.closeTo(expected, PRICE_TOLERANCE));
     return self();
   }
+
+  // Listing SEO suggestions are the event types suggested_better_title and update_description.
+  @Step("Product has no {type} suggestion")
+  public ProductVerification hasNoSuggestionOfType(ValidatableResponse events, String type) {
+    verifyResponseStatusCode(events, HttpStatus.SC_OK);
+    events.body("data.findAll { it.type == '%s' }".formatted(type), Matchers.empty());
+    return self();
+  }
+
+  @Step("Product has exactly one {type} suggestion, pending review, that proposes {value}")
+  public ProductVerification hasOnePendingSuggestion(ValidatableResponse events, String type, String value) {
+    verifyResponseStatusCode(events, HttpStatus.SC_OK);
+    events.body("data.findAll { it.type == '%s' }.proposedChange.to".formatted(type), Matchers.contains(value));
+    events.body("data.find { it.type == '%s' }.status".formatted(type), Matchers.equalTo("pending_review"));
+    return self();
+  }
+
+  @Step("Product has no pending {type} suggestion")
+  public ProductVerification hasNoPendingSuggestionOfType(ValidatableResponse events, String type) {
+    verifyResponseStatusCode(events, HttpStatus.SC_OK);
+    events.body("data.findAll { it.type == '%s' && it.status == 'pending_review' }".formatted(type),
+        Matchers.empty());
+    return self();
+  }
+
+  @Step("The {type} suggestion's detail says {text}")
+  public ProductVerification suggestionDetailContains(ValidatableResponse events, String type, String text) {
+    verifyResponseStatusCode(events, HttpStatus.SC_OK);
+    events.body("data.find { it.type == '%s' }.detail".formatted(type), Matchers.containsString(text));
+    return self();
+  }
+
+  @Step("Approval is refused as an invalid state with the message {message}")
+  public ProductVerification isApprovalRefused(ValidatableResponse response, String message) {
+    verifyResponseStatusCode(response, HttpStatus.SC_UNPROCESSABLE_ENTITY);
+    response.body("success", Matchers.equalTo(false));
+    response.body("error.code", Matchers.equalTo("INVALID_STATE"));
+    response.body("error.message", Matchers.equalTo(message));
+    return self();
+  }
+
+  @Step("Product is named {name}")
+  public ProductVerification hasName(ValidatableResponse product, String name) {
+    verifyResponseStatusCode(product, HttpStatus.SC_OK);
+    product.body("data.name", Matchers.equalTo(name));
+    return self();
+  }
 }

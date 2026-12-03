@@ -23,6 +23,14 @@ public class DatabaseHelper {
       + " last_sync_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC', views = :views, watchers = 0, conversations = 0"
       + " WHERE id = :listingId";
 
+  // A listing SEO title suggestion as Analyze stores it, pending review.
+  private static final String PENDING_TITLE_SUGGESTION = "INSERT INTO hermes_events (id, workspace_id, product_id,"
+      + " type, severity, status, title, detail, proposed_change, autonomy_decision, source)"
+      + " SELECT :eventId, workspace_id, id, 'suggested_better_title', 'info', 'pending_review',"
+      + " 'Listing SEO suggestion: title', 'Seeded by the stand test.',"
+      + " jsonb_build_object('kind', 'title', 'field', 'title', 'from', name, 'to', CAST(:title AS text)),"
+      + " 'pending_review', 'hermes' FROM products WHERE id = :productId";
+
   public void markListingExpired(String listingId, String advertId) {
     // fromTransaction opens a session for this call only, commits or rolls back, and closes it.
     int updated = Connection.FACTORY.fromTransaction(session -> session.createNativeMutationQuery(EXPIRE_LISTING)
@@ -45,6 +53,21 @@ public class DatabaseHelper {
     if (updated != 1) {
       throw new IllegalStateException("Listing " + listingId + " was not found in the database");
     }
+  }
+
+  // Returns the new event id.
+  public String insertPendingTitleSuggestion(String productId, String title) {
+    UUID eventId = UUID.randomUUID();
+    int inserted = Connection.FACTORY.fromTransaction(session -> session.createNativeMutationQuery(
+            PENDING_TITLE_SUGGESTION)
+        .setParameter("eventId", eventId)
+        .setParameter("title", title)
+        .setParameter("productId", UUID.fromString(productId))
+        .executeUpdate());
+    if (inserted != 1) {
+      throw new IllegalStateException("Product " + productId + " was not found in the database");
+    }
+    return eventId.toString();
   }
 
   // One factory, and so one connection pool, for the whole test JVM, built on first use: tests that never touch

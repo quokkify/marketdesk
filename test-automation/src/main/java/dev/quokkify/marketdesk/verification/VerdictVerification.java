@@ -184,4 +184,20 @@ public class VerdictVerification extends BaseApiVerification<VerdictVerification
     response.body("error.code", Matchers.equalTo(code));
     return self();
   }
+
+  @Step("The check {check} is {status} and says {message}")
+  public VerdictVerification checkIsWithMessage(ValidatableResponse view, String check, String status,
+      String message) {
+    verifyResponseStatusCode(view, HttpStatus.SC_OK);
+    view.body(CHECKS + check + ".status", Matchers.equalTo(status));
+    view.body(CHECKS + check + ".reasons.message", Matchers.hasItem(message));
+    return self();
+  }
+
+  @Step("The check {check} is not {status}")
+  public VerdictVerification checkStatusIsNot(ValidatableResponse view, String check, String status) {
+    verifyResponseStatusCode(view, HttpStatus.SC_OK);
+    view.body(CHECKS + check + ".status", Matchers.not(Matchers.equalTo(status)));
+    return self();
+  }
 }

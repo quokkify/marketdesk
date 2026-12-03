@@ -19,6 +19,8 @@ public class ProductService extends MarketDeskApiService {
   private static final String STATUS_PATCH = "{\"status\": \"%s\"}";
   private static final String HERMES_PENDING_COUNTS = "/api/hermes/events/pending-counts";
   private static final String HERMES_DISMISS = "/api/hermes/events/%s/dismiss";
+  private static final String HERMES_APPROVE = "/api/hermes/events/%s/approve";
+  private static final String HERMES_PRODUCT_EVENTS = "/api/hermes/events?productId=%s";
 
   public ValidatableResponse getProducts(String token) {
     return get(authorized(token), PRODUCTS);
@@ -82,6 +84,14 @@ public class ProductService extends MarketDeskApiService {
 
   public ValidatableResponse dismissEvent(String token, String eventId) {
     return post(authorized(token), HERMES_DISMISS.formatted(eventId), "{}");
+  }
+
+  public ValidatableResponse approveEvent(String token, String eventId) {
+    return post(authorized(token), HERMES_APPROVE.formatted(eventId), "{}");
+  }
+
+  public ValidatableResponse getEvents(String token, String productId) {
+    return get(authorized(token), HERMES_PRODUCT_EVENTS.formatted(productId));
   }
 
   // Keeps nulls: the API requires costPrice and reads null as an unknown cost price.

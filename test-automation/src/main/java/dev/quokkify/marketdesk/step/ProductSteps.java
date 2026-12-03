@@ -2,6 +2,7 @@ package dev.quokkify.marketdesk.step;
 
 import java.util.List;
 
+import dev.quokkify.marketdesk.helper.DatabaseHelper;
 import dev.quokkify.marketdesk.model.AccountPojo;
 import dev.quokkify.marketdesk.model.ProductListingPojo;
 import dev.quokkify.marketdesk.model.ProductRequestPojo;
@@ -16,6 +17,7 @@ import org.apache.http.HttpStatus;
 public class ProductSteps extends ApiSteps<ProductVerification> {
 
   private final ProductService service = new ProductService();
+  private final DatabaseHelper database = new DatabaseHelper();
 
   public ProductSteps() {
     this.verification = new ProductVerification();
@@ -81,6 +83,27 @@ public class ProductSteps extends ApiSteps<ProductVerification> {
   @Step("Dismiss AI suggestion {eventId}")
   public ValidatableResponse dismissEvent(AccountPojo account, String eventId) {
     return service.dismissEvent(account.token(), eventId);
+  }
+
+  @Step("Approve AI suggestion {eventId}")
+  public ValidatableResponse approveEvent(AccountPojo account, String eventId) {
+    return service.approveEvent(account.token(), eventId);
+  }
+
+  @Step("Get the AI suggestions of product {productId}")
+  public ValidatableResponse getSuggestions(AccountPojo account, String productId) {
+    return service.getEvents(account.token(), productId);
+  }
+
+  @Step("Read the id of the {type} suggestion")
+  public String suggestionId(ValidatableResponse events, String type) {
+    return events.statusCode(HttpStatus.SC_OK).extract().path("data.find { it.type == '%s' }.id".formatted(type));
+  }
+
+  // Since the copy rules no suggestion breaking them can be created through the API; older ones can still exist.
+  @Step("A pending title suggestion {title} exists for product {productId}")
+  public String seedPendingTitleSuggestion(String productId, String title) {
+    return database.insertPendingTitleSuggestion(productId, title);
   }
 
   @Step("Create a product")

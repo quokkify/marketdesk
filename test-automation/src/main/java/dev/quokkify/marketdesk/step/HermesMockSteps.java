@@ -4,17 +4,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
+import dev.quokkify.marketdesk.model.AccountPojo;
 import dev.quokkify.marketdesk.model.ChatCompletionPojo;
+import dev.quokkify.marketdesk.model.ChatCompletionPojo.SeoRecommendation;
 import dev.quokkify.marketdesk.model.MockServerExpectationPojo;
 import dev.quokkify.marketdesk.model.MockServerVerificationPojo;
 import dev.quokkify.marketdesk.model.OlxSearchPagePojo;
+import dev.quokkify.marketdesk.service.AiUsageService;
 import dev.quokkify.marketdesk.service.HermesMockService;
 import dev.quokkify.marketdesk.verification.HermesMockVerification;
 import dev.quokkify.step.ApiSteps;
+import dev.quokkify.util.Waiter;
 
 import io.qameta.allure.Step;
+import io.restassured.path.json.JsonPath;
 import io.restassured.response.ValidatableResponse;
 import org.apache.http.HttpStatus;
 
@@ -33,8 +39,17 @@ public class HermesMockSteps extends ApiSteps<HermesMockVerification> {
   private static final int OTHERS_BEFORE_OWN_ON_PAGE_2 = 16;
   private static final long FIRST_OTHER_ADVERT_ID = 100_000_001L;
   private static final String NO_PAGE = "";
+  // The app caches the main profile's health probe for 60 s, so a switch shows after at most that long.
+  private static final Duration PROBE_SWITCH_TIMEOUT = Duration.ofSeconds(90);
+  private static final Duration PROBE_POLL_INTERVAL = Duration.ofSeconds(2);
+  private static final String ACTIVE_PROVIDER = "data.activeProvider";
+  private static final String HERMES = "hermes";
+  private static final String OFFLINE = "offline";
+  private static final String SELLER_DATA_START = "<seller_data>";
+  private static final String SELLER_DATA_END = "</seller_data>";
 
   private final HermesMockService service = new HermesMockService();
+  private final AiUsageService statusService = new AiUsageService();
 
   public HermesMockSteps() {
     this.verification = new HermesMockVerification();
@@ -75,6 +90,43 @@ public class HermesMockSteps extends ApiSteps<HermesMockVerification> {
         ChatCompletionPojo.queries(List.of(query)).toJson()));
   }
 
+  @Step("Hermes proposes the title {title} for product {productId}")
+  public void answerSeoTitle(String productId, String title) {
+    answerSeo(productId, List.of(SeoRecommendation.title(title)));
+  }
+
+  @Step("Hermes proposes the title {title} and the description {description} for product {productId}")
+  public void answerSeoCopy(String productId, String title, String description) {
+    answerSeo(productId, List.of(SeoRecommendation.title(title), SeoRecommendation.description(description)));
+  }
+
+  // The main profile has no probe answers on the stand, so every AI call but the buyer-queries one runs on the
+  // offline heuristics. The listing SEO call reaches the mock only while the probe answers; the switch is global,
+  // so only a @Sequential test may make it, and it must take the profile offline again afterwards.
+  @Step("The main Hermes profile answers its health probe and the app routes AI calls to it")
+  public void bringMainProfileOnline(AccountPojo account) {
+    MockServerExpectationPojo.mainProfileProbe().forEach(this::register);
+    awaitActiveProvider(account, HERMES);
+  }
+
+  @Step("The main Hermes profile stops answering its health probe and the app is back on the offline heuristics")
+  public void takeMainProfileOffline(AccountPojo account) {
+    verification.isCleared(service.clearExpectations(MockServerExpectationPojo.HttpRequest.mainProfileModels()));
+    verification.isCleared(service.clearExpectations(MockServerExpectationPojo.HttpRequest.mainProfileToolsets()));
+    awaitActiveProvider(account, OFFLINE);
+  }
+
+  // The agent input is the JSON inside the <seller_data> block of the user message.
+  @Step("Read what the listing SEO agent was sent in call {call} for product {productId}")
+  public JsonPath seoInput(String productId, int call) {
+    ValidatableResponse requests = service.retrieveRequests(MockServerExpectationPojo.HttpRequest.seoCall(productId));
+    verification.hasAtLeastRequests(requests, call);
+    String prompt = requests.extract().path("[%d].body.json.messages.find { it.role == 'user' }.content"
+        .formatted(call - 1));
+    return JsonPath.from(prompt.substring(prompt.indexOf(SELLER_DATA_START) + SELLER_DATA_START.length(),
+        prompt.lastIndexOf(SELLER_DATA_END)));
+  }
+
   // Page 1: 40 organic cards of other sellers. Page 2: 16 more, then the advert itself, the 57th organic card.
   // The app stops paging once it found the advert, so it reads exactly these two pages.
   @Step("The OLX search for {query} shows advert {advertId} as the 17th organic card of page 2")
@@ -106,6 +158,17 @@ public class HermesMockSteps extends ApiSteps<HermesMockVerification> {
   @Step("Ask the mock whether the OLX search for {query} was requested {count} times")
   public ValidatableResponse checkSearchRequests(String query, int count) {
     return service.verify(MockServerVerificationPojo.searchRequests(query, count));
+  }
+
+  private void answerSeo(String productId, List<SeoRecommendation> recommendations) {
+    register(MockServerExpectationPojo.seoAnswer(productId, HttpStatus.SC_OK,
+        ChatCompletionPojo.seo(recommendations).toJson()));
+  }
+
+  private void awaitActiveProvider(AccountPojo account, String provider) {
+    Waiter.awaitCondition(
+        () -> provider.equals(statusService.getStatus(account.token()).extract().path(ACTIVE_PROVIDER)),
+        "the app routes AI calls to " + provider, PROBE_SWITCH_TIMEOUT, PROBE_POLL_INTERVAL);
   }
 
   private void register(MockServerExpectationPojo expectation) {
