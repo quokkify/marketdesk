@@ -1,0 +1,1 @@
+{"id":"82958625c4458a148f25c28006c19eef.d41d8cd98f00b204e9800998ecf8427e","fullName":"hermes-marketdesk:src/backend/application/services/verdict/__tests__/listingSeoInput.test.ts#buildListingSeoInput keeps only the first 3 usable queries","name":"keeps only the first 3 usable queries","status":"passed","testResultsByEnv":{"default":"5117181effa419a32eb550849cac7821"}}
