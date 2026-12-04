@@ -1,0 +1,1 @@
+{"id":"90f8733841148dd7745116c31deca3f0.d41d8cd98f00b204e9800998ecf8427e","fullName":"hermes-marketdesk:src/backend/application/services/verdict/__tests__/ListingSeoProposals.test.ts#loadSeoEvidence skips the run read without a listing id","name":"skips the run read without a listing id","status":"passed","testResultsByEnv":{"default":"f70202dfddf9af6b478430ba9ecd8cb7"}}
