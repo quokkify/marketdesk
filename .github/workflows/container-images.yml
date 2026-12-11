@@ -2,7 +2,7 @@ name: Container images
 
 on:
   pull_request:
-    branches: [main]
+    branches: [dev, main]
   push:
     branches: [main]
     tags: ['marketdesk-v*', 'backend-v*', 'frontend-v*', 'assets-v*']
