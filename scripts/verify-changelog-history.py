@@ -235,7 +235,7 @@ class HistoryChecks(unittest.TestCase):
         verify_root_changelog((ROOT / ROOT_CHANGELOG).read_text())
 
     def test_root_changelog_rejects_damage(self):
-        text = (ROOT / ROOT_CHANGELOG).read_text()
+        text = root_introduction((ROOT / ROOT_CHANGELOG).read_text())
         first = f'## [0.22.0](https://github.com/{REPOSITORY}/compare/v0.21.1...v0.22.0) (2026-12-16)\n\n* first release\n'
         second = f'## [0.22.1](https://github.com/{REPOSITORY}/compare/v0.22.0...v0.22.1) (2026-12-17)\n\n* second release\n'
         released = text.rstrip('\n') + '\n\n' + second + '\n' + first
@@ -258,10 +258,22 @@ class HistoryChecks(unittest.TestCase):
             with self.subTest(damaged=damaged[-120:]), self.assertRaises(AssertionError):
                 verify_root_changelog(damaged)
 
+    def test_damage_fixtures_ignore_published_releases(self):
+        # Regression guard: fixtures built from the whole file repeated a version once the first release was written.
+        introduction = root_introduction((ROOT / ROOT_CHANGELOG).read_text())
+        section = f'## [0.22.0](https://github.com/{REPOSITORY}/compare/v0.21.1...v0.22.0) (2026-12-16)\n\n* first release\n'
+        self.assertEqual(root_introduction(introduction + '\n' + section), introduction)
+        self.assertNotRegex(introduction, r'(?m)^## ')
+
     def test_baseline_tag_marks_the_last_component_release(self):
         baseline = git('rev-parse', f'{BASELINE_TAG}^{{commit}}').strip()
         for tag in COMPONENT_TAGS.values():
             self.assertEqual(git('rev-parse', f'{tag}^{{commit}}').strip(), baseline, tag)
+
+
+def root_introduction(text: str) -> str:
+    first = re.search(r'(?m)^## ', text)
+    return text[:first.start()].rstrip('\n') + '\n' if first else text
 
 
 def verify_root_changelog(text: str) -> list[str]:
