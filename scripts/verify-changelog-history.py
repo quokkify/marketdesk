@@ -1,46 +1,33 @@
-"""Conservation and three-stream enrichment regression checks (stdlib only).
+"""Conservation checks of the frozen component changelogs and the root changelog (stdlib only).
+
+Releases up to 0.21.1 were cut per component by Release Please; their changelogs are frozen at
+0.21.1. Every later release is one repository version vX.Y.Z whose section the release flow
+prepends to the root CHANGELOG.md.
 
 Run from any directory. Requires Git history containing the audited source commit.
-Optional --native-directory reads next-release output from the real Release Please
-Changelog updater exercised by scripts/verify-native-changelog.mjs.
 """
 from __future__ import annotations
 
-import argparse
 import collections
-import contextlib
 import hashlib
-import importlib.util
 import json
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 AUDIT = json.loads((ROOT / 'docs/deployment/changelog-history-audit.json').read_text())
-SPEC = importlib.util.spec_from_file_location('enrichment', ROOT / '.github/scripts/enrich_release_notes.py')
-assert SPEC is not None and SPEC.loader is not None
-ENRICH = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(ENRICH)
-NATIVE_DIRECTORY = None
 REPOSITORY = 'quokkify/marketdesk'
-
-
-def source_pr(note: str) -> dict[str, str]:
-    return {'title': 'feat(release): scoped fixture', 'body': '## Release note\n' + note}
-
-
-def release_notes(number: int, note: str) -> str:
-    return ENRICH.render_notes([ENRICH.make_entry(number, source_pr(note))], [], ENRICH.pull_link(REPOSITORY))
-
-
-def release_heading(component: str) -> str:
-    return f'## [0.22.0](https://github.com/{REPOSITORY}/compare/{component}-v0.21.0...{component}-v0.22.0) (2026-10-04)'
+# The last component release; the baseline tag v0.21.1 marks the same commit.
+FROZEN_VERSION = '0.21.1'
+BASELINE_TAG = 'v' + FROZEN_VERSION
+COMPONENT_TAGS = {component: f'{component}-v{FROZEN_VERSION}' for component in AUDIT['targets']}
+ROOT_CHANGELOG = 'CHANGELOG.md'
+ROOT_RELEASE_HEADING = re.compile(
+    r'## \[(\d+\.\d+\.\d+)\]\(https://github\.com/quokkify/marketdesk/compare/v(\d+\.\d+\.\d+)\.\.\.v\1\) \(\d{4}-\d{2}-\d{2}\)')
 
 
 def git(*args: str) -> str:
@@ -173,18 +160,27 @@ class HistoryChecks(unittest.TestCase):
             self.assertEqual(entry['components'], sorted(direct or {'backend'}))
             self.assertEqual(entry['shared_only'], not direct)
 
-    def test_current_release_and_versions_stable(self):
-        manifest = json.loads((ROOT / '.github/release-please/manifest.json').read_text())
-        self.assertEqual(set(manifest), {'src/backend', 'src/frontend', 'public'})
+    def test_component_changelogs_are_frozen(self):
         for component, text in read_histories().items():
             original = git('show', f"{AUDIT['source_commit']}:{AUDIT['targets'][component]}")
             self.assertEqual(digest(original), AUDIT['current_sha256'][component])
             corrected = original.replace(f'{component}-v0.20.0...', 'marketdesk-v0.20.0...')
             self.assertEqual(digest(corrected), AUDIT['migrated_current_sha256'][component])
-            # Future release prepends are allowed; the actual 0.21.0 remains intact.
-            self.assertEqual(verify_baseline(text, corrected), manifest[str(Path(AUDIT['targets'][component]).parent)])
-        for version in manifest.values():
-            self.assertGreaterEqual(tuple(map(int, version.split('.'))), (0, 21, 0))
+            self.assertEqual(verify_baseline(text, corrected), FROZEN_VERSION, component)
+            # The frozen file is exactly what the last component release left behind.
+            self.assertEqual(text, git('show', f'{COMPONENT_TAGS[component]}:{AUDIT["targets"][component]}'), component)
+
+    def test_frozen_changelogs_reject_a_new_release(self):
+        histories = read_histories()
+        for component, text in histories.items():
+            original = git('show', f"{AUDIT['source_commit']}:{AUDIT['targets'][component]}")
+            corrected = original.replace(f'{component}-v0.20.0...', 'marketdesk-v0.20.0...')
+            entry = f'## [0.22.0](https://github.com/{REPOSITORY}/compare/{component}-v0.21.1...{component}-v0.22.0) (2026-12-15)\n\n* next release\n\n'
+            prepended = text.replace('# Changelog\n\n', '# Changelog\n\n' + entry, 1)
+            with self.subTest(component=component):
+                # Conservation alone would still pass; the frozen version must not.
+                verify_conservation({**histories, component: prepended})
+                self.assertNotEqual(verify_baseline(prepended, corrected), FROZEN_VERSION)
 
     def test_baseline_rejects_corruption_after_prepends(self):
         for component, text in read_histories().items():
@@ -205,33 +201,6 @@ class HistoryChecks(unittest.TestCase):
                         verify_baseline(damaged, corrected)
             with self.assertRaises(AssertionError):
                 verify_baseline(text.replace(baseline, baseline + '\n\n' + baseline, 1), corrected)
-
-    def test_release_prepend_scenarios_and_metadata(self):
-        histories = read_histories()
-        baseline_histories = {c: '# Changelog\n\n' + text[text.index('## [0.21.0]'):]
-                              for c, text in histories.items()}
-        manifest = {str(Path(p).parent): '0.21.0' for p in AUDIT['targets'].values()}
-        for active, versions in [(set(), []), (set(histories), ['0.21.1']),
-                                 (set(histories), ['0.21.1', '0.22.0']),
-                                 ({'backend'}, ['0.21.1']), ({'frontend', 'assets'}, ['0.21.1'])]:
-            with self.subTest(active=active, versions=versions):
-                scenario = dict(baseline_histories)
-                metadata = dict(manifest)
-                for c in active:
-                    for version in versions:
-                        entry = f'## [{version}](https://github.com/quokkify/marketdesk/releases/tag/{c}-v{version}) (2026-10-04)\n\n* next release\n\n'
-                        scenario[c] = scenario[c].replace('# Changelog\n\n', '# Changelog\n\n' + entry, 1)
-                    metadata[str(Path(AUDIT['targets'][c]).parent)] = versions[-1]
-                with mock.patch(__name__ + '.read_histories', return_value=scenario), mock.patch.object(Path, 'read_text', return_value=json.dumps(metadata)):
-                    self.test_current_release_and_versions_stable()
-                    verify_conservation(scenario)
-                    broken = dict(metadata)
-                    broken['src/backend'] = '0.99.0'
-                    with mock.patch.object(Path, 'read_text', return_value=json.dumps(broken)), self.assertRaises(AssertionError):
-                        self.test_current_release_and_versions_stable()
-                    broken.pop('public')
-                    with mock.patch.object(Path, 'read_text', return_value=json.dumps(broken)), self.assertRaises(AssertionError):
-                        self.test_current_release_and_versions_stable()
 
     def test_inherited_corruption_and_missing_stream_fail(self):
         histories = read_histories()
@@ -262,181 +231,74 @@ class HistoryChecks(unittest.TestCase):
             self.assertEqual(section['release_url'], 'https://github.com/quokkify/marketdesk/releases/tag/' + section['tag'])
         self.assertIn('v1.0.0', [s['tag'] for s in AUDIT['sections']])
 
-    def test_three_stream_config_and_source_boundaries(self):
-        targets = ENRICH.discover_release_targets(mode='manifest', package_path='.', config_file=ROOT / '.github/release-please/config.json', manifest_file=ROOT / '.github/release-please/manifest.json', config_backed_single=False)
-        self.assertEqual({c: p.as_posix() for c, p in targets}, AUDIT['targets'])
-        for component, text in read_histories().items():
-            text = '# Changelog\n\n' + text[text.index('## [0.21.0]'):]
-            number = 339 if component == 'backend' else 341
-            self.assertEqual(ENRICH.source_pr_numbers(text, REPOSITORY), [number])
-            legacy = text[text.index('## Inherited legacy history'):]
-            sources = {number: source_pr('Current stream only.')}
-            if component in AUDIT['rich_assignments']:
-                sources[311] = source_pr('Do not resurrect inherited highlights.')
-            updated, notes = ENRICH.render_changelog(text, REPOSITORY, sources)
-            self.assertIn('Current stream only.', notes)
-            self.assertIn(notes, updated)
-            self.assertTrue(updated.endswith(legacy))
-            # A rendered top section is a fixed point that no longer consults source PRs.
-            self.assertEqual((updated, notes), ENRICH.render_changelog(updated, REPOSITORY, {}))
-            self.assertNotIn('Do not resurrect', updated)
+    def test_root_changelog(self):
+        verify_root_changelog((ROOT / ROOT_CHANGELOG).read_text())
 
-    def test_multi_component_lifecycle_and_inactive_stream(self):
-        numbers = {'backend': 901, 'frontend': 902, 'assets': 903}
-        header = 'Release Please generated header\n\n'
-        body = header + '\n'.join(f'<details><summary>{c}: 0.22.0</summary>\n\n{release_heading(c)}\n\n### Features\n\nGenerated {c} notes.\n</details>' for c in numbers)
-        notes = {c: (release_heading(c), release_notes(n, c + ' only.')) for c, n in numbers.items()}
-        updated = ENRICH.replace_component_notes(body, notes)
-        self.assertEqual(updated, ENRICH.replace_component_notes(updated, notes))
-        self.assertTrue(updated.startswith(header))
-        for c in numbers:
-            block = updated.split(f'<details><summary>{c}:', 1)[1].split('</details>', 1)[0]
-            self.assertIn(release_heading(c), block)
-            self.assertIn(c + ' only.', block)
-            self.assertNotIn(f'Generated {c} notes.', block)
-            for other in set(numbers) - {c}:
-                self.assertNotIn(other + ' only.', block)
-        # A stream without rendered notes keeps what Release Please generated for it.
-        partial = ENRICH.replace_component_notes(body, {'backend': notes['backend']})
-        self.assertIn('backend only.', partial)
-        for inactive in ['frontend', 'assets']:
-            self.assertIn(f'Generated {inactive} notes.', partial)
-        backend_only = f'<details><summary>backend: 0.22.0</summary>\n\n{release_heading("backend")}\n</details>'
-        self.assertEqual(ENRICH.release_body_components(backend_only), {'backend'})
-        with self.assertRaises(ENRICH.EnrichmentError):
-            ENRICH.replace_component_notes(backend_only, notes)
-        with self.assertRaises(ENRICH.EnrichmentError):
-            ENRICH.replace_component_notes(backend_only, {'backend': (release_heading('frontend'), notes['backend'][1])})
+    def test_root_changelog_rejects_damage(self):
+        text = root_introduction((ROOT / ROOT_CHANGELOG).read_text())
+        first = f'## [0.22.0](https://github.com/{REPOSITORY}/compare/v0.21.1...v0.22.0) (2026-12-16)\n\n* first release\n'
+        second = f'## [0.22.1](https://github.com/{REPOSITORY}/compare/v0.22.0...v0.22.1) (2026-12-17)\n\n* second release\n'
+        released = text.rstrip('\n') + '\n\n' + second + '\n' + first
+        self.assertEqual(verify_root_changelog(released), ['0.22.1', '0.22.0'])
+        legacy = AUDIT['entries'][0]
+        for damaged in [
+            text.replace('[backend](src/backend/CHANGELOG-backend.md)', 'backend', 1),
+            text.replace('src/frontend/CHANGELOG-frontend.md', 'src/frontend/CHANGELOG.md', 1),
+            text.replace('# Changelog\n', '# Release notes\n', 1),
+            text.rstrip('\n') + '\n\n' + first + '\n' + second,
+            # Out of order although every section compares with the one below it.
+            text.rstrip('\n') + '\n\n' + first.replace('compare/v0.21.1', 'compare/v0.22.1') + '\n'
+            + second.replace('compare/v0.22.0', 'compare/v0.21.1'),
+            # In order, but the newer release does not compare with the release before it.
+            text.rstrip('\n') + '\n\n' + second.replace('compare/v0.22.0', 'compare/v0.21.1') + '\n' + first,
+            text.rstrip('\n') + '\n\n' + first.replace('0.22.0', '0.21.1').replace('v0.21.1...', 'v0.21.0...'),
+            text.rstrip('\n') + '\n\n' + first.replace('compare/v0.21.1', 'compare/backend-v0.21.1'),
+            text.rstrip('\n') + '\n\n' + first + '\n' + f'<!-- legacy-entry:{legacy["id"]} -->\n' + legacy['text'] + '\n',
+        ]:
+            with self.subTest(damaged=damaged[-120:]), self.assertRaises(AssertionError):
+                verify_root_changelog(damaged)
 
-    def test_separator_and_plain_notes_are_idempotent(self):
-        """Retain the Release Please header and footer through repeated enrichments."""
-        heading = release_heading('backend')
-        notes = release_notes(901, 'Backend context.')
-        for generated in ['### Features\n\n* Generated notes.\n', '* Generated notes.', 'Generated notes without headings.\n', '']:
-            with self.subTest(generated=generated):
-                single = f'Header.\n---\n\n\n{heading}\n\n{generated}\n---\nFooter.\n'
-                first = ENRICH.replace_body_notes(single, heading, notes)
-                for _ in range(3):
-                    self.assertEqual(first, ENRICH.replace_body_notes(first, heading, notes))
-                component = f'Header.\n---\n<details><summary>backend: 0.22.0</summary>\n\n{heading}\n\n{generated}\n</details>\n\n---\nFooter.\n'
-                first_component = ENRICH.replace_component_notes(component, {'backend': (heading, notes)})
-                for _ in range(3):
-                    self.assertEqual(first_component, ENRICH.replace_component_notes(first_component, {'backend': (heading, notes)}))
-                for body in [first, first_component]:
-                    self.assertTrue(body.startswith('Header.\n---\n'))
-                    self.assertTrue(body.endswith('\n---\nFooter.\n'))
-                    self.assertEqual(body.count(heading), 1)
-                    self.assertIn('Backend context.', body)
-                    self.assertNotIn('Generated notes', body)
-        for broken in [f'{heading}\n\nNo delimiter.\n', f'Header.\n---\n{heading}\n\nNo footer.\n',
-                       f'Header.\n---\n{release_heading("frontend")}\n\n---\nFooter.\n']:
-            with self.subTest(broken=broken), self.assertRaises(ENRICH.EnrichmentError):
-                ENRICH.replace_body_notes(broken, heading, notes)
+    def test_damage_fixtures_ignore_published_releases(self):
+        # Regression guard: fixtures built from the whole file repeated a version once the first release was written.
+        introduction = root_introduction((ROOT / ROOT_CHANGELOG).read_text())
+        section = f'## [0.22.0](https://github.com/{REPOSITORY}/compare/v0.21.1...v0.22.0) (2026-12-16)\n\n* first release\n'
+        self.assertEqual(root_introduction(introduction + '\n' + section), introduction)
+        self.assertNotRegex(introduction, r'(?m)^## ')
 
-    def test_native_next_release_preserves_inherited_history(self):
-        if NATIVE_DIRECTORY is None:
-            self.skipTest('pass --native-directory after running the actual Release Please updater')
-        for component, original in read_histories().items():
-            next_release = (NATIVE_DIRECTORY / (component + '.md')).read_text()
-            frozen = git('show', f"{AUDIT['source_commit']}:{AUDIT['targets'][component]}")
-            corrected = frozen.replace(f'{component}-v0.20.0...', 'marketdesk-v0.20.0...')
-            self.assertEqual(verify_baseline(next_release, corrected), '0.22.0')
-            multiple = (NATIVE_DIRECTORY / (component + '-multiple.md')).read_text()
-            self.assertEqual(verify_baseline(multiple, corrected), '0.23.0')
-            for candidate in [next_release, multiple]:
-                histories = read_histories()
-                histories[component] = candidate
-                verify_conservation(histories)
-                baseline = corrected.split('\n\n', 1)[1].rstrip()
-                bullet = next(line for line in baseline.splitlines() if line.startswith('* '))
-                with self.assertRaises(AssertionError):
-                    verify_baseline(candidate.replace(bullet, '', 1), corrected)
-            self.assertIn(original[original.index('## [0.21.0]'):].rstrip(), next_release)
-            self.assertEqual(ENRICH.source_pr_numbers(next_release, REPOSITORY), [901])
-            sources = {901: source_pr('Next native release.')}
-            updated, notes = ENRICH.render_changelog(next_release, REPOSITORY, sources)
-            self.assertIn('Next native release.', notes)
-            self.assertIn(notes, updated)
-            # A rendered top section is a fixed point that no longer consults source PRs.
-            self.assertEqual((updated, notes), ENRICH.render_changelog(updated, REPOSITORY, {}))
-            self.assertTrue(updated.endswith(original[original.index('## [0.21.0]'):]))
+    def test_baseline_tag_marks_the_last_component_release(self):
+        baseline = git('rev-parse', f'{BASELINE_TAG}^{{commit}}').strip()
+        for tag in COMPONENT_TAGS.values():
+            self.assertEqual(git('rev-parse', f'{tag}^{{commit}}').strip(), baseline, tag)
 
-    def test_prepare_workflow_respects_active_component_paths(self):
-        # Unit-level GitHub transport mock; execute the real workflow preparer
-        # against complete migrated files, not a second implementation.
-        repository = REPOSITORY
-        repo_payload = {'repo': {'full_name': repository}}
-        for active in [set(AUDIT['targets']), {'backend'}]:
-            with self.subTest(active=active), tempfile.TemporaryDirectory() as directory:
-                checkout = Path(directory)
-                for component, path in AUDIT['targets'].items():
-                    target = checkout / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    history = read_histories()[component]
-                    target.write_text('# Changelog\n\n' + history[history.index('## [0.21.0]'):])
-                for path in ['.github/release-please/config.json', '.github/release-please/manifest.json']:
-                    target = checkout / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text((ROOT / path).read_text())
-                prs_file = checkout / 'prs.json'
-                prs_file.write_text('[{"number": 900}]')
-                before = {c: (checkout / p).read_text() for c, p in AUDIT['targets'].items()}
-                headings = {c: ENRICH.top_section(text)[2].split('\n', 1)[0] for c, text in before.items()}
-                body = '\n'.join(f'<details><summary>{c}: 0.21.0</summary>\n\n{headings[c]}\n\n### Features\nGenerated notes.\n</details>' for c in sorted(active))
-                release = {'number': 900, 'state': 'open', 'head': {**repo_payload, 'ref': 'release-please--branches--main'}, 'base': {**repo_payload, 'ref': 'main', 'sha': 'b' * 40}, 'body': body}
-                requested = []
 
-                def gh_json(arguments):
-                    number = int(arguments[-1].rsplit('/', 1)[1])
-                    requested.append(number)
-                    if number == 900:
-                        return release
-                    return {'number': number, 'head': repo_payload, 'base': repo_payload, 'state': 'closed', 'merged_at': '2026-10-03T00:00:00Z', 'title': 'feat(release): split streams', 'labels': [], 'body': '## Release note\nSource-specific release context.', 'merge_commit_sha': 'a' * 40}
+def root_introduction(text: str) -> str:
+    first = re.search(r'(?m)^## ', text)
+    return text[:first.start()].rstrip('\n') + '\n' if first else text
 
-                def run_git(arguments):
-                    # The scratch checkout has no Git history: resolve the previous tag
-                    # and report no hidden-type commits after it.
-                    return 'c' * 40 + '\n' if arguments[0] == 'rev-parse' else ''
 
-                with contextlib.chdir(checkout), mock.patch.object(ENRICH, '_gh_json', side_effect=gh_json), mock.patch.object(ENRICH, '_run_gh'), mock.patch.object(ENRICH, '_run_git', side_effect=run_git) as git_calls:
-                    kwargs = dict(repository=repository, release_prs_file=prs_file, mode='manifest', package_path='.', config_file=Path('.github/release-please/config.json'), manifest_file=Path('.github/release-please/manifest.json'), config_backed_single=False, output_directory=checkout / 'output')
-                    first = ENRICH.prepare_release_enrichment(**kwargs)
-                    first_files = {c: (checkout / p).read_text() for c, p in AUDIT['targets'].items()}
-                    first_requested, requested[:] = set(requested), []
-                    first_body = json.loads((checkout / 'output/release-body.json').read_text())['body']
-                    release['body'] = first_body
-                    second = ENRICH.prepare_release_enrichment(**kwargs)
-                    second_body = json.loads((checkout / 'output/release-body.json').read_text())['body']
-                sources = [339, 341] if len(active) == 3 else [339]
-                self.assertEqual(first, {'skipped': False, 'release_pr': 900, 'changelogs': sorted(AUDIT['targets'][c] for c in active), 'source_prs': sources, 'hidden_prs': [], 'body_changed': True})
-                # Rendered changelogs are a fixed point: the rerun reads no source PR and changes nothing.
-                self.assertEqual(second, {**first, 'source_prs': [], 'body_changed': False})
-                self.assertEqual(first_body, second_body)
-                self.assertEqual(first_requested, {900, *sources})
-                self.assertEqual(set(requested), {900})
-                # Hidden commits are looked up per package path, never across streams.
-                scopes = sorted(call.args[0][-1] for call in git_calls.call_args_list if call.args[0][0] == 'log')
-                self.assertEqual(scopes, sorted(str(Path(AUDIT['targets'][c]).parent) for c in active))
-                self.assertFalse((checkout / 'CHANGELOG.md').exists())
-                for c, path in AUDIT['targets'].items():
-                    self.assertEqual((checkout / path).read_text(), first_files[c])
-                    if c not in active:
-                        self.assertEqual(first_files[c], before[c])
-                    else:
-                        self.assertIn('Source-specific release context.', first_files[c])
-                        block = first_body.split(f'<details><summary>{c}:', 1)[1].split('</details>', 1)[0]
-                        self.assertIn('Source-specific release context.', block)
-                        self.assertNotIn('Generated notes.', block)
-                    legacy = before[c][before[c].index('## Inherited legacy history'):]
-                    self.assertTrue(first_files[c].endswith(legacy))
-
-    def test_root_removed(self):
-        self.assertFalse((ROOT / 'CHANGELOG.md').exists())
+def verify_root_changelog(text: str) -> list[str]:
+    """The introduction links every frozen component changelog; every section is a vX.Y.Z release after the
+    baseline, newest first, each comparing with the release before it."""
+    assert text.startswith('# Changelog\n\n'), 'root changelog title'
+    first = re.search(r'(?m)^## ', text)
+    introduction = text[:first.start()] if first else text
+    for component, path in AUDIT['targets'].items():
+        assert f'[{component}]({path})' in introduction, f'introduction links the {component} changelog'
+        assert (ROOT / path).is_file(), path
+    assert BASELINE_TAG in introduction, 'introduction names the baseline tag'
+    assert '<!-- legacy-entry:' not in text, 'inherited history stays in the component changelogs'
+    versions = []
+    for heading in re.findall(r'(?m)^## .*$', text):
+        match = ROOT_RELEASE_HEADING.fullmatch(heading)
+        assert match is not None, f'root release heading: {heading}'
+        versions.append((match[1], match[2]))
+    numbers = [tuple(map(int, version.split('.'))) for version, _ in versions]
+    assert all(new > old for new, old in zip(numbers, numbers[1:])), 'root release order'
+    assert not numbers or numbers[-1] > tuple(map(int, FROZEN_VERSION.split('.'))), 'root releases follow the baseline'
+    for (version, previous), (older, _) in zip(versions, versions[1:] + [(FROZEN_VERSION, None)]):
+        assert previous == older, f'{version} compares with v{older}'
+    return [version for version, _ in versions]
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--native-directory', type=Path)
-    options = parser.parse_args()
-    NATIVE_DIRECTORY = options.native_directory
     unittest.main(argv=[sys.argv[0]], verbosity=2)

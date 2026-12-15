@@ -1,1 +1,18 @@
 schema_version: 1
+flow: branch
+bump_minor_pre_major: true
+release_types:
+  - "feat"
+  - "fix"
+  - "deps"
+  - "docs"
+  - "perf"
+  - "refactor"
+  - "revert"
+version_files:
+  - path: ".github/project-status.yml"
+    kind: "annotated"
+publish_workflow: ".github/workflows/container-images.yml"
+publish_permissions:
+  contents: "read"
+  packages: "write"

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  BASELINE_RELEASE_TAG,
   assertReleaseAssociation,
   assertExistingProjectIdentity,
   buildReleaseComposeArgs,
@@ -283,6 +284,88 @@ try {
   );
   run('git', ['tag', 'backend-v01.10.0'], gitDir);
   assert.throws(() => resolveCheckoutReleaseTag(gitDir), /Invalid MarketDesk release tag/);
+
+  assert.equal(BASELINE_RELEASE_TAG, 'v0.21.1');
+  const schemeDir = join(tempRoot, 'single-version-scheme');
+  mkdirSync(schemeDir);
+  run('git', ['init', '--quiet', '-b', 'main'], schemeDir);
+  run('git', ['config', 'user.name', 'MarketDesk CI'], schemeDir);
+  run('git', ['config', 'user.email', 'ci@example.invalid'], schemeDir);
+  run('git', ['config', 'tag.gpgsign', 'false'], schemeDir);
+  const commitAt = (message) => {
+    writeFileSync(join(schemeDir, 'artifact.txt'), `${message}\n`);
+    run('git', ['add', 'artifact.txt'], schemeDir);
+    run('git', ['commit', '--quiet', '-m', message], schemeDir);
+    return run('git', ['rev-parse', 'HEAD'], schemeDir);
+  };
+  const checkout = (ref) => run('git', ['checkout', '--quiet', '--detach', ref], schemeDir);
+  const legacy = commitAt('legacy');
+  run('git', ['tag', 'v1.0.0'], schemeDir);
+  run('git', ['switch', '--quiet', '-c', 'side'], schemeDir);
+  commitAt('side work before the baseline');
+  run('git', ['tag', 'v0.30.0'], schemeDir);
+  run('git', ['switch', '--quiet', 'main'], schemeDir);
+  commitAt('baseline');
+  for (const tag of ['v0.21.1', 'backend-v0.21.1', 'frontend-v0.21.1', 'assets-v0.21.1']) {
+    run('git', ['tag', tag], schemeDir);
+  }
+  const releaseCommit = commitAt('release 0.22.0');
+  run('git', ['tag', 'v0.22.0'], schemeDir);
+
+  checkout('v0.22.0');
+  assert.deepEqual(resolveCheckoutRelease(schemeDir), { commit: releaseCommit, tag: 'v0.22.0' });
+  assert.doesNotThrow(() => assertReleaseAssociation({ commit: releaseCommit, tag: 'v0.22.0' }, schemeDir));
+  checkout('v0.21.1');
+  assert.equal(
+    resolveCheckoutReleaseTag(schemeDir),
+    'v0.21.1',
+    'the baseline commit deploys under its canonical tag, not its historical component tags',
+  );
+  run('git', ['tag', '--delete', 'v0.21.1'], schemeDir);
+  assert.equal(
+    resolveCheckoutReleaseTag(schemeDir),
+    'backend-v0.21.1',
+    'a historical backend tag stays deployable for rollback',
+  );
+  checkout('v0.22.0');
+  assert.throws(
+    () => resolveCheckoutReleaseTag(schemeDir),
+    /requires the baseline tag v0\.21\.1; fetch the release tags/,
+  );
+  checkout('backend-v0.21.1');
+  run('git', ['tag', 'v0.21.1'], schemeDir);
+  checkout('v1.0.0');
+  assert.equal(run('git', ['rev-parse', 'HEAD'], schemeDir), legacy);
+  assert.throws(
+    () => resolveCheckoutReleaseTag(schemeDir),
+    /Release tag v1\.0\.0 does not descend from the baseline v0\.21\.1/,
+  );
+  checkout('v0.30.0');
+  assert.throws(
+    () => resolveCheckoutReleaseTag(schemeDir),
+    /Release tag v0\.30\.0 does not descend from the baseline v0\.21\.1/,
+  );
+  checkout('v0.22.0');
+  run('git', ['tag', 'backend-v0.23.0'], schemeDir);
+  assert.throws(
+    () => resolveCheckoutReleaseTag(schemeDir),
+    /requires exactly one valid MarketDesk release tag/,
+    'tags of two versions on one commit are ambiguous',
+  );
+  run('git', ['tag', '--delete', 'backend-v0.23.0'], schemeDir);
+  run('git', ['tag', 'v0.22.1'], schemeDir);
+  assert.throws(() => resolveCheckoutReleaseTag(schemeDir), /requires exactly one valid MarketDesk release tag/);
+  run('git', ['tag', '--delete', 'v0.22.1'], schemeDir);
+  const canonicalRelease = { commit: releaseCommit, tag: 'v0.22.0' };
+  run('git', ['tag', 'marketdesk-v0.22.0'], schemeDir);
+  assert.doesNotThrow(
+    () => assertReleaseAssociation(canonicalRelease, schemeDir),
+    'a historical tag of the same version does not displace the canonical tag',
+  );
+  run('git', ['tag', '--delete', 'marketdesk-v0.22.0', 'v0.22.0'], schemeDir);
+  assert.throws(() => assertReleaseAssociation(canonicalRelease, schemeDir), /tag association changed/);
+  run('git', ['tag', 'v01.22.0'], schemeDir);
+  assert.throws(() => resolveCheckoutReleaseTag(schemeDir), /Invalid MarketDesk release tag: v01\.22\.0/);
 
   const immutableComposeDir = join(tempRoot, 'immutable-compose');
   mkdirSync(join(immutableComposeDir, 'src/backend/persistence/migrations'), { recursive: true });

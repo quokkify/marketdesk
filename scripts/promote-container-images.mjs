@@ -9,7 +9,7 @@ export async function promoteImages(sha, run = execFileAsync) {
   if (!/^[0-9a-f]{40}$/i.test(sha)) throw new Error('Expected a full 40-character commit SHA');
   try {
     for (const image of images) {
-      const tag = `${repository}-${image}:main`;
+      const tag = `${repository}-${image}:dev`;
       const source = `${repository}-${image}:sha-${sha.slice(0, 12)}`;
       await run('docker', ['buildx', 'imagetools', 'create', '--tag', tag, source]);
     }
@@ -20,7 +20,7 @@ export async function promoteImages(sha, run = execFileAsync) {
     // alias set to this run's already-published immutable sources.
     const reconciliationErrors = [];
     for (const image of images) {
-      const tag = `${repository}-${image}:main`;
+      const tag = `${repository}-${image}:dev`;
       const source = `${repository}-${image}:sha-${sha.slice(0, 12)}`;
       try {
         await run('docker', ['buildx', 'imagetools', 'create', '--tag', tag, source]);
@@ -31,7 +31,7 @@ export async function promoteImages(sha, run = execFileAsync) {
     if (reconciliationErrors.length) {
       throw new Error(`Promotion failed (${promotionError.message}); complete-set reconciliation failed: ${reconciliationErrors.join('; ')}`, { cause: promotionError });
     }
-    throw new Error(`Promotion failed; all :main aliases reconciled to ${sha.slice(0, 12)}: ${promotionError.message}`, { cause: promotionError });
+    throw new Error(`Promotion failed; all :dev aliases reconciled to ${sha.slice(0, 12)}: ${promotionError.message}`, { cause: promotionError });
   }
 }
 
