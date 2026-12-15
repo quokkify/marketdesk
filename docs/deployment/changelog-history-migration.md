@@ -1,17 +1,49 @@
 # Component changelog migration audit
 
+## Single version from 0.21.1 on
+
+After 0.21.1 MarketDesk moved from Release Please with three components to the branch release flow
+with one repository version (see [installed release version](release-version.md)). What changed for
+the changelogs:
+
+- New releases are written to the root [`CHANGELOG.md`](../../CHANGELOG.md), one `vX.Y.Z` section
+  per release, newest first, below an introduction that links the three component changelogs.
+- The [backend](../../src/backend/CHANGELOG-backend.md), [frontend](../../src/frontend/CHANGELOG-frontend.md)
+  and [assets](../../public/CHANGELOG-assets.md) changelogs are frozen at 0.21.1. Nothing writes to
+  them any more, and their content, including the inherited history audited below, is unchanged.
+- The baseline tag `v0.21.1` marks the same commit as `backend-v0.21.1`, `frontend-v0.21.1` and
+  `assets-v0.21.1`. The first root section compares with `v0.21.1`.
+- The Release Please configuration and manifest are deleted; the Release Please pull request that
+  proposed three component 0.22.0 releases was closed without a release.
+
+The `Component changelog history` check (`scripts/verify-changelog-history.py`) keeps its name and runs
+for every pull request and for pushes to `dev` and `main`. It now verifies:
+
+- the source inventory, the conservation of every inherited entry, the assignment evidence, and the
+  rejection of corrupted or missing history, as before;
+- that each component changelog is byte-for-byte the file at its `0.21.1` component tag, with 0.21.1 as
+  its top version, so a new component release is refused;
+- that `v0.21.1` and the three component tags mark the same commit;
+- that the root changelog links the three component changelogs, carries no inherited entries, and holds
+  only `vX.Y.Z` release sections after 0.21.1, newest first, each comparing with the release before it.
+
+The checks of the Release Please manifest, the three-stream release pull request enrichment and the
+optional native Release Please updater smoke were retired with Release Please, together with
+`scripts/verify-native-changelog.mjs`; the release flow renders its notes with the toolkit and is
+tested there. The sections below describe the migration to component changelogs as it was done and
+are kept as history.
+
 ## Authority and conservation
 
-The active histories are [backend](../../src/backend/CHANGELOG-backend.md),
+Until 0.21.1 the active histories were [backend](../../src/backend/CHANGELOG-backend.md),
 [frontend](../../src/frontend/CHANGELOG-frontend.md), and
-[assets](../../public/CHANGELOG-assets.md). Release Please's manifest and component
-paths remain the authority for future bumps. There is no fourth root release stream.
+[assets](../../public/CHANGELOG-assets.md), and Release Please's manifest and component
+paths were the authority for bumps. There was no fourth root release stream at the time.
 
 The source is the Git blob `d3b42199d57f12fc6df20d3ba241ae63b51081c4:CHANGELOG.md`:
 65,749 bytes, SHA-256
 `739bfbdc60f75bbbfd0ecf11c18fdf33ba6b2b5069476a48c428616546d9c4a2`.
-Its exact backup and the read-only release/tag snapshots are outside the PR in
-`/home/yaraslau/.hermes/profiles/codex-worker/cache/scratch/t_461cde0c/`.
+Its exact backup and the read-only release/tag snapshots were kept outside the repository.
 The source remains recoverable from Git history, not a generated root changelog.
 
 [changelog-history-audit.json](changelog-history-audit.json) is an immutable
@@ -136,20 +168,9 @@ README when deterministic navigation is required.
 
 ```sh
 python3 scripts/verify-changelog-history.py
-node --check scripts/verify-native-changelog.mjs
 git diff --check
 ```
 
-For the native updater smoke, supply unchanged `build/src/updaters/changelog.js`
-and `default.js` from release-please 17.6.0 (no dependency installation is needed
-for these two dependency-free files). The action lockfile pins that version.
-
-```sh
-node scripts/verify-native-changelog.mjs /absolute/path/changelog.js /scratch/native-next
-python3 scripts/verify-changelog-history.py --native-directory /scratch/native-next
-```
-
-The native smoke performs three real updater prepends into scratch only, followed
-by current-top-only enrichment and idempotence checks. It is not a full remote
-Release Please dry-run and creates no releases/PRs/tags. CI runs the stdlib audit
-and enrichment checks with full Git history; the optional native smoke is separate.
+The verifier needs the full Git history and the release tags (`git fetch --tags`). Until 0.21.1 it also
+ran a native Release Please updater smoke (`scripts/verify-native-changelog.mjs`); both the smoke and the
+script were retired with Release Please.
