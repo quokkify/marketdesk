@@ -1,6 +1,6 @@
 {
   "component": "assets",
-  "tagPrefix": "assets-v",
+  "tagPrefix": "v",
   "files": [
     "/marketdesk-mark.svg",
     "/favicon-32x32.png",

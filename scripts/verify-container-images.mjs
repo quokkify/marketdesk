@@ -20,30 +20,42 @@ for (const [image, dockerfile] of [
 ]) {
   assert.match(workflow, new RegExp(`image: ${image}\\s+dockerfile: ${dockerfile.replaceAll('.', '\\.')}\\b`));
 }
-assert.match(workflow, /pull_request:[\s\S]*?push:[\s\S]*?branches: \[main\][\s\S]*?tags: \['marketdesk-v\*', 'backend-v\*', 'frontend-v\*', 'assets-v\*'\]/);
-assert.match(workflow, /Select image for release tag[\s\S]*?\$\{IMAGE_NAME\}-v[\s\S]*?steps\.release-image\.outputs\.include == 'true'/);
-assert.match(workflow, /push: \$\{\{ github\.event_name != 'pull_request' \}\}/);
+assert.match(workflow, /on:\s+pull_request:\s+branches: \[dev, main\]\s+workflow_call:[\s\S]*?version:[\s\S]*?tag:[\s\S]*?sha:[\s\S]*?workflow_run:\s+workflows: \[Validate\]\s+branches: \[dev\]\s+types: \[completed\]\s+workflow_dispatch:\s+inputs:\s+tag:/);
+const triggers = workflow.slice(workflow.indexOf('\non:\n'), workflow.indexOf('\npermissions:'));
+assert.doesNotMatch(triggers, /^\s+push:/m, 'images are published only by a release call, a manual release run or a green Validate run on dev');
+assert.doesNotMatch(workflow, /(?:marketdesk|backend|frontend|assets)-v\*/, 'component tags no longer publish images');
+assert.doesNotMatch(workflow, /:main\b/, ':main no longer moves');
+assert.match(workflow, /BASELINE_TAG: v0\.21\.1/);
 assert.match(workflow, /packages: write/);
-assert.match(workflow, /MARKETDESK_RELEASE_TAG=/);
-assert.match(workflow, /concurrency:[\s\S]*?cancel-in-progress: false/);
-assert.match(workflow, /group: container-images-\$\{\{[\s\S]*?github\.ref_name \|\| github\.ref \}\}/);
-assert.match(workflow, /if \[\[ "\$IMAGE_NAME" == backend && "\$REF_TYPE" == tag \]\]; then[\s\S]*?sha_namespace="sha-release"/);
-assert.match(workflow, /if \[\[ "\$EVENT_NAME" == push && "\$REF_TYPE" == tag \]\]; then[\s\S]*?\$\{image\}:\$\{REF_NAME\}/);
-assert.match(workflow, /promote-main:[\s\S]*?needs: build[\s\S]*?if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'[\s\S]*?git rev-parse HEAD/);
-assert.match(workflow, /run: node scripts\/promote-container-images\.mjs/);
+assert.match(workflow, /MARKETDESK_RELEASE_TAG=\$\{\{ steps\.metadata\.outputs\.release-tag \}\}/);
+assert.match(workflow, /push: \$\{\{ steps\.metadata\.outputs\.push == 'true' \}\}/);
+assert.match(workflow, /pull-request\)\s+tags="\$\{image\}:pr-build"\s+push=false/);
+assert.match(workflow, /release\)\s+tags="\$\{image\}:\$\{TAG\}"/);
+assert.match(workflow, /dev\)\s+# [^\n]*\n\s+tags="\$\{image\}:sha-\$\{REVISION::12\}"/);
+for (const block of workflow.match(/concurrency:[\s\S]*?cancel-in-progress: [a-z]+/g)) {
+  assert.match(block, /cancel-in-progress: false$/, 'no publication is ever cancelled');
+}
+assert.equal((workflow.match(/persist-credentials: false/g) ?? []).length, (workflow.match(/uses: actions\/checkout@/g) ?? []).length);
+for (const uses of workflow.match(/uses: \S+/g)) assert.match(uses, /@[0-9a-f]{40}$/, `${uses} is pinned by SHA`);
+for (const run of workflow.match(/run: \|[\s\S]*?(?=\n {6}- name:|\n {2}[a-z-]+:\n|$)/g)) {
+  assert.doesNotMatch(run, /\$\{\{/, 'event and input values reach run blocks only through env');
+}
+assert.match(workflow, /promote-dev:[\s\S]*?needs: \[resolve, build\][\s\S]*?if: \$\{\{ needs\.resolve\.outputs\.channel == 'dev' \}\}[\s\S]*?git\/ref\/heads\/dev/);
+assert.match(workflow, /run: node scripts\/promote-container-images\.mjs "\$REVISION"/);
 const promotion = await read('scripts/promote-container-images.mjs');
-assert.match(promotion, /all :main aliases reconciled/);
+assert.match(promotion, /all :dev aliases reconciled/);
+assert.doesNotMatch(promotion, /:main|:v\$|vX/);
 assert.match(promotion, /complete-set reconciliation failed/);
 assert.match(promotion, /imagetools', 'create', '--tag', tag, source/);
 assert.doesNotMatch(promotion, /gh', \['api'|--method', 'DELETE'/);
-assert.doesNotMatch(workflow.match(/- name: Resolve image tags[\s\S]*?- name: Build and publish/)[0], /:main/);
+assert.doesNotMatch(workflow.match(/- name: Resolve image tags[\s\S]*?- name: Build and publish/)[0], /tags="[^"]*:dev"/, 'builds never move :dev');
 assert.match(backend, /USER nodejs/);
 assert.match(backend, /dist\/backend\/main\.js/);
 assert.match(backend, /localhost:3000\/health/);
 assert.match(frontend, /npm run build:frontend/);
 assert.match(frontend, /dist\/frontend\//);
-assert.match(frontend, /FROM caddy:2\.10\.2-alpine/);
-assert.match(assets, /FROM caddy:2\.10\.2-alpine/);
+assert.match(frontend, /FROM caddy:2\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/);
+assert.match(assets, /FROM caddy:2\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/);
 assert.doesNotMatch(frontend + assets, /nginx/i);
 assert.match(frontendCaddy, /root \* \/srv/);
 assert.match(frontendCaddy, /try_files \{path\} \{path\}\/ \/index\.html/);
@@ -53,7 +65,7 @@ assert.match(assets, /favicon-32x32\.png/);
 assert.match(assets, /apple-touch-icon\.png/);
 assert.match(assets, /assets-manifest\.json/);
 assert.match(assetsManifest, /"component":\s*"assets"/);
-assert.match(assetsManifest, /"tagPrefix":\s*"assets-v"/);
+assert.match(assetsManifest, /"tagPrefix":\s*"v"/);
 assert.match(assets, /marketdesk-mark\.svg \\| exit 1/);
 assert.match(assetsCaddy, /file_server/);
 assert.match(assetsCaddy, /Access-Control-Allow-Origin/);
