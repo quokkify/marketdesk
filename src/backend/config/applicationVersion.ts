@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 
-const RELEASE_TAG_PATTERN = /^(?:backend|marketdesk)-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+// The canonical release tag is vX.Y.Z; backend-vX.Y.Z and marketdesk-vX.Y.Z are historical tags that
+// older images and rollback deployments still carry.
+const RELEASE_TAG_PATTERN = /^(?:(?:backend|marketdesk)-)?v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 export const EMBEDDED_RELEASE_TAG_PATH = '/app/.marketdesk-release-tag';
 
 export type ApplicationVersion = `v${string}` | 'Development' | 'Version unavailable';

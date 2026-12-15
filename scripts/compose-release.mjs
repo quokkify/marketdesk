@@ -13,8 +13,12 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseDotenv } from 'dotenv';
 
-const RELEASE_TAG_PATTERN = /^(?:backend|marketdesk)-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const RELEASE_TAG_PATTERN = /^(?:(?:backend|marketdesk)-)?v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+const RELEASE_TAG_PREFIX_PATTERN = /^(?:(?:backend|marketdesk)-v|v\d)/;
 const RELEASE_CONTEXT_PREFIX = 'marketdesk-release-context-';
+// The first release of the single-version scheme. A vX.Y.Z tag that does not descend from it, such as
+// the legacy v1.0.0, is not a MarketDesk release.
+export const BASELINE_RELEASE_TAG = 'v0.21.1';
 
 
 function runGit(args, cwd, failureMessage) {
@@ -23,12 +27,62 @@ function runGit(args, cwd, failureMessage) {
   return result.stdout.trim();
 }
 
-function canonicalReleaseTags(commit, cwd) {
+function tagsAt(commit, cwd) {
   return runGit(
     ['tag', '--points-at', commit],
     cwd,
     'Unable to resolve release tags for the exact commit',
-  ).split(/\r?\n/).filter((tag) => RELEASE_TAG_PATTERN.test(tag));
+  ).split(/\r?\n/).filter(Boolean);
+}
+
+function assertDescendsFromBaseline(tag, commit, cwd) {
+  const baseline = spawnSync(
+    'git',
+    ['rev-parse', '--quiet', '--verify', `refs/tags/${BASELINE_RELEASE_TAG}^{commit}`],
+    { cwd, encoding: 'utf8' },
+  );
+  if (baseline.status !== 0) {
+    throw new Error(`Release deployment of ${tag} requires the baseline tag ${BASELINE_RELEASE_TAG}; fetch the release tags`);
+  }
+  const ancestry = spawnSync(
+    'git',
+    ['merge-base', '--is-ancestor', baseline.stdout.trim(), commit],
+    { cwd, encoding: 'utf8' },
+  );
+  if (ancestry.status === 1) {
+    throw new Error(`Release tag ${tag} does not descend from the baseline ${BASELINE_RELEASE_TAG} and is not a MarketDesk release`);
+  }
+  if (ancestry.status !== 0) {
+    throw new Error(`Unable to verify that ${tag} descends from the baseline ${BASELINE_RELEASE_TAG}`);
+  }
+}
+
+// One release per commit: the canonical vX.Y.Z tag, or one historical backend-vX.Y.Z or
+// marketdesk-vX.Y.Z tag. The baseline commit carries both v0.21.1 and the historical component tags of
+// the same version; the canonical tag is the one deployed.
+function selectReleaseTag(allTags, commit, cwd) {
+  const releaseTags = allTags.filter((tag) => RELEASE_TAG_PATTERN.test(tag));
+  if (releaseTags.length === 0) {
+    const marketDeskTag = allTags.find((tag) => RELEASE_TAG_PREFIX_PATTERN.test(tag));
+    if (marketDeskTag) throw new Error(`Invalid MarketDesk release tag: ${marketDeskTag}`);
+    throw new Error('Release deployment requires HEAD to be checked out at an exact MarketDesk release tag');
+  }
+  const versions = new Set(releaseTags.map((tag) => RELEASE_TAG_PATTERN.exec(tag)[1]));
+  const canonical = releaseTags.filter((tag) => tag.startsWith('v'));
+  if (versions.size !== 1 || (canonical.length === 0 && releaseTags.length !== 1)) {
+    throw new Error('Release deployment requires exactly one valid MarketDesk release tag on the commit');
+  }
+  const tag = canonical[0] ?? releaseTags[0];
+  if (tag.startsWith('v')) assertDescendsFromBaseline(tag, commit, cwd);
+  return tag;
+}
+
+function currentReleaseTag(commit, cwd) {
+  try {
+    return selectReleaseTag(tagsAt(commit, cwd), commit, cwd);
+  } catch {
+    return undefined;
+  }
 }
 
 export function resolveCheckoutRelease(cwd = process.cwd()) {
@@ -37,21 +91,7 @@ export function resolveCheckoutRelease(cwd = process.cwd()) {
     cwd,
     'Unable to resolve the release commit',
   );
-  const allTags = runGit(
-    ['tag', '--points-at', commit],
-    cwd,
-    'Unable to resolve release tags for the exact commit',
-  ).split(/\r?\n/).filter(Boolean);
-  const releaseTags = allTags.filter((tag) => RELEASE_TAG_PATTERN.test(tag));
-  if (releaseTags.length === 0) {
-    const marketDeskTag = allTags.find((tag) => /^(?:backend|marketdesk)-v/.test(tag));
-    if (marketDeskTag) throw new Error(`Invalid MarketDesk release tag: ${marketDeskTag}`);
-    throw new Error('Release deployment requires HEAD to be checked out at an exact MarketDesk release tag');
-  }
-  if (releaseTags.length !== 1) {
-    throw new Error('Release deployment requires exactly one valid MarketDesk release tag on the commit');
-  }
-  const [tag] = releaseTags;
+  const tag = selectReleaseTag(tagsAt(commit, cwd), commit, cwd);
 
   const status = spawnSync(
     'git',
@@ -69,8 +109,7 @@ export function resolveCheckoutRelease(cwd = process.cwd()) {
   if (currentCommit !== commit) {
     throw new Error('Release checkout changed while it was being validated');
   }
-  const currentReleaseTags = canonicalReleaseTags(commit, cwd);
-  if (currentReleaseTags.length !== 1 || currentReleaseTags[0] !== tag) {
+  if (currentReleaseTag(commit, cwd) !== tag) {
     throw new Error('Release tag association changed while it was being validated');
   }
   return { commit, tag };
@@ -86,8 +125,7 @@ export function assertReleaseAssociation(release, cwd = process.cwd()) {
     cwd,
     'Unable to revalidate the release commit before Compose startup',
   );
-  const tags = canonicalReleaseTags(release.commit, cwd);
-  if (currentCommit !== release.commit || tags.length !== 1 || tags[0] !== release.tag) {
+  if (currentCommit !== release.commit || currentReleaseTag(release.commit, cwd) !== release.tag) {
     throw new Error('Release commit or tag association changed before Compose startup');
   }
 }
