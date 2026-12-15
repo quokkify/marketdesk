@@ -1,6 +1,21 @@
 _commit: v4.6.0
 _src_path: https://github.com/quokkify/ci-kit.git
 module: release
-release_mode: manifest
 toolkit_version: v4.6.0
-release_flow: release-please
+release_flow: branch
+release_bump_minor_pre_major: true
+release_types:
+  - feat
+  - fix
+  - deps
+  - docs
+  - perf
+  - refactor
+  - revert
+release_version_files:
+  - path: .github/project-status.yml
+    kind: annotated
+release_publish_workflow: .github/workflows/container-images.yml
+release_publish_permissions:
+  contents: read
+  packages: write
