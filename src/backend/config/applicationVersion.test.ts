@@ -7,7 +7,12 @@ import {
 } from './applicationVersion';
 
 describe('resolveApplicationVersion', () => {
-  it('normalizes an exact backend release tag for display', () => {
+  it('shows the version of a canonical release tag', () => {
+    expect(resolveApplicationVersion('v0.22.0')).toBe('v0.22.0');
+    expect(resolveApplicationVersion('v1.0.0')).toBe('v1.0.0');
+  });
+
+  it('normalizes an exact historical backend release tag for display', () => {
     expect(resolveApplicationVersion('backend-v0.10.0')).toBe('v0.10.0');
   });
 
@@ -20,8 +25,15 @@ describe('resolveApplicationVersion', () => {
   });
 
   it.each([
-    'v0.10.0',
     'hermes-marketdesk-v0.10.0',
+    'assets-v0.10.0',
+    'frontend-v0.10.0',
+    'V0.10.0',
+    'v0.10',
+    'v0.10.0-rc.1',
+    'v01.10.0',
+    'v0.10.0\n',
+    ' v0.10.0',
     'marketdesk-v0.10',
     'backend-v0.10.0-rc.1',
     'backend-v0.10.0 dirty',
@@ -41,6 +53,8 @@ describe('readEmbeddedApplicationVersion', () => {
   afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
   it('reads the version from the immutable artifact metadata file', () => {
+    writeFileSync(releaseFile, 'v0.22.0');
+    expect(readEmbeddedApplicationVersion(releaseFile)).toBe('v0.22.0');
     writeFileSync(releaseFile, 'backend-v0.10.0');
     expect(readEmbeddedApplicationVersion(releaseFile)).toBe('v0.10.0');
   });

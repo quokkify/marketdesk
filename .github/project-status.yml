@@ -6,7 +6,7 @@ production_readiness: not-ready
 supported_runtime:
   application: Node.js 22+ (the Docker image runs Node.js 24) / TypeScript 6 / Express 5 / React 19
   services: PostgreSQL 18 / Redis 8 / Docker Compose
-current_release: backend-v0.21.1, frontend-v0.21.1, assets-v0.21.1
+current_release: v0.21.1 # x-release-please-version
 known_gaps:
   - Marketplace surfaces beyond the guarded OLX integration remain unfinished roadmap work.
   - The default local OLX connection is a labelled sandbox (OLX_ADAPTER_MODE=stub). It makes no real OLX calls, cannot import adverts (importing existing adverts is not available in any mode), and has no real sales or traffic. A real connection needs approved OLX Partner API credentials.

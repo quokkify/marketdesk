@@ -12,7 +12,7 @@ for (const missingImages of [[], ['backend'], images]) {
     const tags = new Map();
     for (const [index, image] of images.entries()) {
       tags.set(incoming[index], digest(index + 4));
-      if (!missingImages.includes(image)) tags.set(`${repository}-${image}:main`, digest(index + 1));
+      if (!missingImages.includes(image)) tags.set(`${repository}-${image}:dev`, digest(index + 1));
     }
     const calls = [];
     let promotionCount = 0;
@@ -23,6 +23,7 @@ for (const missingImages of [[], ['backend'], images]) {
       if (operation !== 'create') throw new Error(`unexpected command: ${command} ${args.join(' ')}`);
       const target = args[4];
       const source = args[5];
+      assert.match(target, /^ghcr\.io\/quokkify\/marketdesk-(?:backend|frontend|assets):dev$/, 'promotion moves only :dev');
       assert.ok(tags.has(source), `source exists: ${source}`);
       if (source.includes(':sha-')) {
         promotionCount += 1;
@@ -35,9 +36,9 @@ for (const missingImages of [[], ['backend'], images]) {
       return { stdout: '' };
     };
 
-    await assert.rejects(promoteImages(sha, fakeRun), /all :main aliases reconciled/);
+    await assert.rejects(promoteImages(sha, fakeRun), /all :dev aliases reconciled/);
     for (const [index, image] of images.entries()) {
-      assert.equal(tags.get(`${repository}-${image}:main`), digest(index + 4), `${image} main is coherent after failure`);
+      assert.equal(tags.get(`${repository}-${image}:dev`), digest(index + 4), `${image} dev is coherent after failure`);
       assert.equal(tags.get(incoming[index]), digest(index + 4), `${image} SHA tag remains intact`);
     }
     assert.equal(calls.some(([command]) => command === 'gh'), false, 'rollback must never delete GHCR package versions');
@@ -51,7 +52,7 @@ await promoteImages('b'.repeat(40), async (_command, args) => {
   if (args[2] === 'create') successfulTags.set(args[4], successfulTags.get(args[5]));
   return { stdout: '' };
 });
-assert.deepEqual(images.map((image) => successfulTags.get(`${repository}-${image}:main`)), images.map((_, index) => digest(index + 7)));
+assert.deepEqual(images.map((image) => successfulTags.get(`${repository}-${image}:dev`)), images.map((_, index) => digest(index + 7)));
 
 await assert.rejects(
   promoteImages(sha, async (_command, args) => {

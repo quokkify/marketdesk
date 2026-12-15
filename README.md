@@ -4,7 +4,7 @@
 
 **One workspace for seller operations: products, marketplace listings, and reviewable AI assistance.**
 
-Project status: [prototype, not production-certified](.github/project-status.yml) · active implementation. Current releases use independent `backend-v*`, `frontend-v*`, and `assets-v*` component tags; combined `marketdesk-v*` tags remain historical rollback references.
+Project status: [prototype, not production-certified](.github/project-status.yml) · active implementation. Releases use one repository version tagged `vX.Y.Z`; the earlier `backend-v*`, `frontend-v*`, `assets-v*` and `marketdesk-v*` tags remain historical rollback references.
 
 </div>
 
@@ -71,7 +71,7 @@ React 19 + TypeScript 6 frontend (MUI 9, Vite 8) · Node.js + Express 5 API · P
 - [Existing product, analytics and dark-theme screenshots](https://github.com/quokkify/.github/tree/main/assets/projects/marketdesk) (visual references; not production-readiness claims)
 - [Development and operations guide](docs/development.md)
 - [Caddy + Cloudflare deployment](docs/deployment/caddy-cloudflare-vps.md) · [Release and migration safety](docs/deployment/release-version.md)
-- Release histories: [Backend](src/backend/CHANGELOG-backend.md) · [Frontend](src/frontend/CHANGELOG-frontend.md) · [Assets](public/CHANGELOG-assets.md) · [Legacy migration audit](docs/deployment/changelog-history-migration.md)
+- Release history: [Changelog](CHANGELOG.md) · up to 0.21.1: [Backend](src/backend/CHANGELOG-backend.md) · [Frontend](src/frontend/CHANGELOG-frontend.md) · [Assets](public/CHANGELOG-assets.md) · [Changelog migration audit](docs/deployment/changelog-history-migration.md)
 - [Upload storage](docs/deployment/upload-storage.md) · [GHCR image contract](docs/deployment/container-images.md)
 - [OLX publication quota guard](docs/olx-publication-quota.md) · [Hermes agent boundary](docs/marketdesk-agents.md)
 
@@ -79,4 +79,4 @@ React 19 + TypeScript 6 frontend (MUI 9, Vite 8) · Node.js + Express 5 API · P
 
 MarketDesk is actively evolving; implemented surfaces and remaining acceptance gaps are tracked in [TRACEABILITY.md](docs/spec/TRACEABILITY.md). Product behavior and maturity rules are documented in [PRODUCT.md](docs/spec/PRODUCT.md). The prototype and screenshots are design references, not proof of production readiness.
 
-Contributions should include focused tests and documentation updates where behavior changes. Open a pull request using the repository template. Do not publish, relist, or mutate real marketplace data without explicit authorization.
+Contributions should include focused tests and documentation updates where behavior changes. Open a pull request into `dev` using the repository template; releases are cut from `dev` into `main` as described in [Release and migration safety](docs/deployment/release-version.md). Do not publish, relist, or mutate real marketplace data without explicit authorization.
