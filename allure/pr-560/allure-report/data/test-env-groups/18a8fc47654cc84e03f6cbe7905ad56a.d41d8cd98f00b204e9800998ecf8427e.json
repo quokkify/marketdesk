@@ -1,0 +1,1 @@
+{"id":"18a8fc47654cc84e03f6cbe7905ad56a.d41d8cd98f00b204e9800998ecf8427e","fullName":"hermes-marketdesk:src/backend/application/services/__tests__/ConversationRetentionService.test.ts#ConversationRetentionService purgesAfterThirtyDays","name":"purgesAfterThirtyDays","status":"passed","testResultsByEnv":{"default":"0a28f17c56fdabc2ef364fc9cc0ed7d4"}}
